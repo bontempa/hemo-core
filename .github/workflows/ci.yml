@@ -1,0 +1,42 @@
+name: CI
+on:
+  push:
+    branches: ['**']
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the library and build a sample consumer
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-18 lld-18 gcc
+          source .github/scripts/blood.sh
+          blood check
+          blood lint
+          blood test
+          TMPDIR="$RUNNER_TEMP" python3 -B tests/consumer.py
+      - name: Test shared UI and search in Chromium
+        if: matrix.arch == 'amd64'
+        run: |
+          npm install --prefix "$RUNNER_TEMP/ui" --no-save --ignore-scripts playwright-core@1.66.1
+          "$RUNNER_TEMP/ui/node_modules/.bin/playwright-core" install --with-deps chromium
+          export NODE_PATH="$RUNNER_TEMP/ui/node_modules"
+          node tests/browser.cjs
+          node tests/ui.cjs

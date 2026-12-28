@@ -1,0 +1,92 @@
+namespace hemocore.config
+
+test "strict configuration" {
+    for s in ["", " ", "+2", "-1", "1.0", "2 ", "2\n", "18446744073709551616"] {
+        assert bounded(s, 0, std.u64.MAX) is .None
+    }
+    assert bounded("18446744073709551615", 0, std.u64.MAX) is .Some(n) && n == std.u64.MAX
+    assert bounded("65535", 1, 65535) is .Some(p) && p == 65535
+    assert bounded("0", 1, 65535) is .None
+    assert flag("on") is .Some(true)
+    assert flag("false") is .Some(false)
+    assert flag("yes") is .None
+}
+
+namespace hemocore.http
+
+test "health and json do not store" {
+    let failed = health(false)
+    assert failed.status == 503 && failed.body == "{\"ok\":false}"
+    assert health(true).status == 200 && health(true).cache_control == "no-store"
+    assert json(204, true) is .None && json(600, false) is .None
+    assert json(201, "a\nb") is .Some(r) && r.body == "\"a\\nb\""
+    assert content_length("0", 0) is .Some(0)
+    assert content_length("3,3", 4) is .None && content_length("5", 4) is .None
+}
+
+namespace hemocore.log
+
+test "redact by construction" {
+    let text = line(.Request, 403, 42, "?token=example\nAuthorization: dummy\r\n")
+    assert text == "{\"event\":\"request\",\"status\":403,\"elapsed_ms\":42,\"detail\":\"[redacted]\"}"
+    assert !line(.Scan, 200, 0, "").contains("redacted")
+}
+
+namespace hemocore.cache
+
+test "cache freshness and identity" {
+    let raw = pack("a", 8, "é\n") ?? ""
+    assert reopen(raw, "a", 9, 2) is .Some(r) && r.payload == "é\n"
+    assert reopen(raw, "b", 9, 2) is .None
+    assert reopen(raw, "a", 10, 2) is .None
+    assert reopen(raw, "a", 7, 2) is .None
+    assert reopen(raw, "a", 8, 0) is .None
+    assert reopen(raw.replace("1,", "2,"), "a", 9, 2) is .None
+    assert reopen("{", "a", 9, 2) is .None
+    assert pack("", 8, "x") is .None
+    assert reopen(raw, "a", std.u64.MAX, std.u64.MAX) is .Some(_)
+}
+
+namespace hemocore.metrics
+
+test "bounded ordered observations" {
+    let rows: Vec<Sample> = []
+    let a = Sample { at: 1, value: 3 }
+    let b = Sample { at: 2, value: 7 }
+    let c = Sample { at: 3, value: 0 }
+    assert !append(mut rows, a, 0) && !append(mut rows, a, 4097)
+    assert append(mut rows, a, 2)
+    assert append(mut rows, b, 2)
+    assert !append(mut rows, a, 2)
+    assert append(mut rows, c, 2)
+    assert append(mut rows, Sample { at: 3, value: 1 }, 2)
+    assert rows.len() == 2 && rows[0].at == 2 && rows[1].value == 1
+    assert delta(a, b) is .Some(4) && delta(b, c) is .None
+    assert restore(std.json.encode(rows), 2) is .Some(v) && v.len() == 2
+    assert restore(std.json.encode(rows), 1) is .None
+    let reversed: Vec<Sample> = [b, a]
+    assert restore(std.json.encode(reversed), 2) is .None
+    assert restore("[]", 2) is .Some(_)
+    assert restore("[", 2) is .None
+}
+
+namespace hemocore.index
+
+test "literal search excludes components not dotfiles" {
+    for bad in ["", "/abs", "a/", "a//b", "../b", "a/./b"] {
+        assert entry(bad, []) is .None
+    }
+    let rows: Vec<Entry> = []
+    for name in ["skip/Résumé", ".résumé", "skipper/RÉSUMÉ", "unrelated"] {
+        if entry(name, ["skip"]) is .Some(row) { rows.push(row) }
+    }
+    assert rows.len() == 4 && rows[0].excluded
+    assert search(rows, "Résumé", 0, 1) is .Some(p) && p.indices[0] == 1 && p.more
+    assert search(rows, "résumé", 1, 1) is .Some(q) && q.indices[0] == 2 && !q.more
+    assert search(rows, "", 0, 3) is .Some(all) && all.indices.len() == 3
+    assert search(rows, "", 0, 1001) is .None
+    assert search(rows, "*", 0, 3) is .Some(z) && z.indices.is_empty()
+    assert add_size(.Some(1), .Some(2)) is .Some(3)
+    assert add_size(.Some(1), .None) is .None
+    assert add_size(.Some(std.u64.MAX), .Some(1)) is .None
+}
