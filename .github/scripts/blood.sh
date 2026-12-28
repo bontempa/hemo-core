@@ -17,4 +17,5 @@ export BLOOD_CC=/usr/bin/clang-18 BLOOD_CACHE_DIR="$HOME/.cache/blood"
 mkdir -p -m 700 "$BLOOD_CACHE_DIR"
 chmod 700 "$BLOOD_CACHE_DIR"
 blood --version
-blood pkg fetch
+# This library uses only the bundled standard library; no package.lock is needed.
+if [[ -f package.lock ]]; then blood pkg fetch; fi
