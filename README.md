@@ -2,7 +2,9 @@
 
 [![CI](https://github.com/bontempa/hemo-core/actions/workflows/ci.yml/badge.svg)](https://github.com/bontempa/hemo-core/actions/workflows/ci.yml) · [Interface guide](UI.md) · [MIT](LICENSE)
 
-Shared Blood utilities and browser components for the Hemo suite. Each app checks in a verified copy of the parts it uses. There is no server to install and no runtime connection to this repository.
+Shared Blood utilities and browser components for Hemo Suite developers. Each app checks in a verified copy of the parts it uses, so a built app does not need a running service or a checkout of this repository.
+
+[Hemo Suite](https://github.com/bontempa/hemo-suite) · [Hemodock](https://github.com/bontempa/hemodock) · [Hemofiles](https://github.com/bontempa/hemofiles) · [HemoGate](https://github.com/bontempa/hemogate) · [Hemoscout](https://github.com/bontempa/hemoscout) · [Hemovane](https://github.com/bontempa/hemovane)
 
 Use `snapshot.py` to copy the helpers into a Blood package. Choose `--web` for separate CSS and JavaScript, `--page` for a single embedded page, or neither for the Blood helpers alone.
 
