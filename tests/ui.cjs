@@ -28,6 +28,8 @@ const serve = () => new Promise(done => {
       assert.deepEqual(poor, [], mode + ' contrast');
       for (const width of [320, 390, 800, 801, 999, 1000, 1440]) {
         await page.setViewportSize({width, height: 800});
+        await page.waitForFunction(count => [...document.querySelectorAll('.hc-nav>:is(a,button)')].filter(n => n.checkVisibility()).length === count,
+          width <= 800 ? 5 : 7, {timeout: 3000});
         await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
         const r = await page.evaluate(() => ({ over: document.documentElement.scrollWidth - innerWidth,
           bar: [...document.querySelectorAll('.hc-nav>:is(a,button)')].filter(n => n.checkVisibility()).map(n => { const b = n.getBoundingClientRect(); return [n.textContent, b.left, b.right, b.height]; }),
@@ -98,13 +100,76 @@ const serve = () => new Promise(done => {
     assert.equal(await menu.count(), 0);
     await page.setViewportSize({width: 390, height: 844});
     await page.waitForFunction(() => document.querySelector('.hc-nav>button').hasAttribute('aria-current'), null, {timeout: 3000});
+    // A phone-only More must close when its last links move into the desktop bar.
+    const moreButton = page.locator('.hc-nav>button');
+    const overflow = page.locator('.hc-menu');
+    const topLink = id => page.locator(`.hc-nav>a[href="#${id}"]`);
+    const resize = width => page.setViewportSize({width, height: 800});
+    const crossBreakpoint = async width => {
+      await resize(width);
+      await page.waitForFunction(isPhone => document.querySelector('.hc-nav>button').hasAttribute('aria-current') === isPhone,
+        width <= 800, {timeout: 3000});
+    };
+    const expectFocus = async locator => assert.ok(await locator.evaluate(el => el.checkVisibility() && el === document.activeElement), `focus on ${locator}`);
+    const closed = async () => {
+      assert.equal(await moreButton.getAttribute('aria-expanded'), 'false');
+      assert.equal(await overflow.isVisible(), false);
+    };
+    await resize(799);
+    await more.focus();
+    await page.keyboard.press('Enter');
+    await expectFocus(menu.first());
+    await page.keyboard.press('Tab');
+    await expectFocus(menu.nth(1));
+    await resize(800);
+    assert.equal(await more.getAttribute('aria-expanded'), 'true');
+    await expectFocus(menu.nth(1));
+    await crossBreakpoint(801);
+    assert.equal(await moreButton.isVisible(), false);
+    await closed();
+    await expectFocus(topLink('hardware'));
+    await crossBreakpoint(800);
+    await closed();
+
+    // Resize from the trigger itself, including when the disclosure is already closed.
+    for (const open of [true, false]) {
+      if (open) {
+        await more.click();
+        await page.keyboard.press('Shift+Tab');
+      } else await more.focus();
+      await expectFocus(more);
+      await crossBreakpoint(801);
+      await closed();
+      await expectFocus(topLink('network'));
+      await crossBreakpoint(800);
+    }
+
+    await more.click();
+    await page.locator('#find').focus();
+    await crossBreakpoint(801);
+    await closed();
+    await expectFocus(page.locator('#find'));
+    await crossBreakpoint(800);
+
     await page.evaluate(() => { views.select('overview'); document.querySelector('.hc-nav>button').focus(); });
     assert.equal(await moreOn(), null);
     assert.equal(await menu.count(), 0);
     assert.equal(await page.evaluate(() => document.activeElement.textContent), 'More3');
-    await page.evaluate(() => { for (const id of ['network', 'hardware', 'alerts']) views.show(id, false); });
+    const overflowIds = ['network', 'hardware', 'alerts'];
+    const showOverflow = on => page.evaluate(({ids, on}) => { for (const id of ids) views.show(id, on); }, {ids: overflowIds, on});
+    await showOverflow(false);
     assert.equal(await page.getByRole('button', {name: 'More'}).count(), 0);
     assert.ok(await focused(page.getByRole('link', {name: 'Overview'})));
+
+    await showOverflow(true);
+    await page.evaluate(() => views.select(''));
+    await more.click();
+    await page.keyboard.press('Shift+Tab');
+    await expectFocus(more);
+    await showOverflow(false);
+    assert.equal(await page.getByRole('button', {name: 'More'}).count(), 0);
+    await closed();
+    await expectFocus(topLink('overview'));
     await page.setViewportSize({width: 1200, height: 800});
     await page.evaluate(() => { views.count('alerts', 0, 'bad'); views.show('alerts', true); });
     assert.equal(await page.locator('.hc-nav>a:has-text("Alerts") .hc-alert').count(), 0);
@@ -181,6 +246,32 @@ const serve = () => new Promise(done => {
     await other.evaluate(() => Hemo.setTheme('auto'));
     await other.emulateMedia({colorScheme: 'light'});
     await other.waitForFunction(() => document.documentElement.dataset.theme === 'light', null, {timeout: 3000});
+
+    // Keep More open across the breakpoint when an explicitly assigned link remains.
+    await resize(800);
+    await page.evaluate(() => {
+      const previous = document.querySelector('#views');
+      previous.hidden = true;
+      const nav = document.createElement('nav');
+      nav.id = 'explicit';
+      previous.after(nav);
+      Hemo.nav(nav, [{id: 'settings', title: 'Settings', more: true},
+        ...['overview', 'processes', 'containers', 'storage', 'network'].map(id => ({id, title: id}))]);
+    });
+    const explicit = page.locator('#explicit');
+    const explicitMore = explicit.getByRole('button', {name: 'More'});
+    const settings = explicit.getByRole('link', {name: 'Settings'});
+    await explicitMore.click();
+    await expectFocus(settings);
+    assert.equal(await explicit.locator('.hc-menu a:visible').count(), 2);
+    await resize(801);
+    await explicit.locator(':scope > a[href="#network"]').waitFor({timeout: 3000});
+    assert.equal(await explicit.locator('.hc-menu a:visible').count(), 1);
+    assert.equal(await explicitMore.getAttribute('aria-expanded'), 'true');
+    await expectFocus(settings);
+    await page.keyboard.press('Escape');
+    assert.equal(await explicitMore.getAttribute('aria-expanded'), 'false');
+    await expectFocus(explicitMore);
     assert.deepEqual(errors, []);
     console.log('UI: contrast, 7 widths in 2 themes, More menu, search key, confirm, toast and shared theme OK');
   } finally { await browser.close(); one.close(); two.close(); }
