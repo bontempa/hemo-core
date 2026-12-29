@@ -28,6 +28,7 @@ const serve = () => new Promise(done => {
       assert.deepEqual(poor, [], mode + ' contrast');
       for (const width of [320, 390, 800, 801, 999, 1000, 1440]) {
         await page.setViewportSize({width, height: 800});
+        await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
         const r = await page.evaluate(() => ({ over: document.documentElement.scrollWidth - innerWidth,
           bar: [...document.querySelectorAll('.hc-nav>:is(a,button)')].filter(n => n.checkVisibility()).map(n => { const b = n.getBoundingClientRect(); return [n.textContent, b.left, b.right, b.height]; }),
           head: [...document.querySelectorAll('.hc-top .hc-brand,.hc-end>*')].map(n => { const b = n.getBoundingClientRect(); return [b.left, b.right]; }) }));
@@ -40,21 +41,61 @@ const serve = () => new Promise(done => {
       for (const [w, h] of [[1440, 620], [390, 844]]) if (process.env.SHOTS) { await page.setViewportSize({width: w, height: h}); await page.screenshot({path: `${process.env.SHOTS}/${mode}-${w}.png`}); }
     }
     await page.setViewportSize({width: 390, height: 844});
-    await page.getByRole('button', {name: 'More'}).click();
+    const more = page.getByRole('button', {name: 'More'}), focused = loc => loc.evaluate(n => n === document.activeElement);
+    assert.equal(await more.getAttribute('aria-expanded'), 'false');
+    await more.press('Enter');
+    assert.equal(await more.getAttribute('aria-expanded'), 'true');
+    assert.equal(await more.getAttribute('aria-controls'), 'views-more');
+    assert.match(await page.getByRole('navigation', {name: 'Views'}).ariaSnapshot(), /button "More.*\[expanded\]/);
     const menu = page.locator('.hc-menu a:visible'), badge = page.locator('.hc-nav>button>small');
     assert.deepEqual([await badge.textContent(), await badge.getAttribute('class')], ['3', 'hc-alert hc-bad']);
     assert.equal(await page.locator('.hc-nav>a small:visible').count(), 0);
     await page.evaluate(() => { views.count('activity'); views.count('processes', 2, 'warn'); });
     assert.equal(await page.locator('.hc-nav>a small:visible').textContent(), '2');
     assert.deepEqual(await menu.locator('span').allTextContents(), ['Network', 'Hardware', 'Alerts']);
-    assert.ok(await menu.first().evaluate(n => n === document.activeElement));
+    const network = page.getByRole('link', {name: 'Network'}), alerts = page.getByRole('link', {name: /^Alerts/});
+    assert.ok(await focused(network));
+    await page.keyboard.press('ArrowUp');
+    assert.ok(await focused(alerts));
+    await page.keyboard.press('Home');
+    assert.ok(await focused(network));
+    await page.evaluate(() => document.addEventListener('keydown', e => { if (e.key === 'Escape') window.escapes = (window.escapes || 0) + 1; }));
     await page.keyboard.press('Escape');
+    assert.ok(await focused(more));
+    assert.equal(await more.getAttribute('aria-expanded'), 'false');
+    assert.equal(await menu.count(), 0);
+    assert.equal(await page.evaluate(() => window.escapes || 0), 0, 'More handled its own Escape');
+    await page.keyboard.press('ArrowUp');
+    assert.ok(await focused(alerts));
+    await page.keyboard.press('Tab');
+    assert.ok(await focused(page.locator('#theme')));
+    assert.equal(await more.getAttribute('aria-expanded'), 'false');
+    await page.keyboard.press('Escape');
+    assert.equal(await page.evaluate(() => window.escapes), 1, 'Escape outside More remains available');
+    await more.press('Space');
+    await page.keyboard.press('Shift+Tab');
+    assert.ok(await focused(more));
+    await page.keyboard.press('Shift+Tab');
+    assert.ok(await focused(page.getByRole('link', {name: 'Storage'})));
+    assert.equal(await more.getAttribute('aria-expanded'), 'false');
+    await more.click();
+    await page.locator('#theme').click();
+    assert.ok(await focused(page.locator('#theme')));
+    assert.equal(await more.getAttribute('aria-expanded'), 'false');
+    await page.evaluate(() => Hemo.setTheme('light'));
     const moreOn = () => page.locator('.hc-nav>button').getAttribute('aria-current');
     assert.equal(await moreOn(), null);
-    await page.evaluate(() => views.select('network'));
+    await more.press('Enter');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => location.hash === '#network' && views.current === 'network');
+    assert.ok(await focused(more), 'keyboard activation preserves navigation focus');
+    assert.equal(await more.getAttribute('aria-expanded'), 'false');
     assert.equal(await moreOn(), 'true');
+    await more.press('Enter');
     await page.setViewportSize({width: 1000, height: 800});
     await page.waitForFunction(() => !document.querySelector('.hc-nav>button').hasAttribute('aria-current'), null, {timeout: 3000});
+    assert.ok(await focused(network), 'resize hands focus to the visible copy');
+    assert.equal(await menu.count(), 0);
     await page.setViewportSize({width: 390, height: 844});
     await page.waitForFunction(() => document.querySelector('.hc-nav>button').hasAttribute('aria-current'), null, {timeout: 3000});
     await page.evaluate(() => { views.select('overview'); document.querySelector('.hc-nav>button').focus(); });
@@ -63,6 +104,7 @@ const serve = () => new Promise(done => {
     assert.equal(await page.evaluate(() => document.activeElement.textContent), 'More3');
     await page.evaluate(() => { for (const id of ['network', 'hardware', 'alerts']) views.show(id, false); });
     assert.equal(await page.getByRole('button', {name: 'More'}).count(), 0);
+    assert.ok(await focused(page.getByRole('link', {name: 'Overview'})));
     await page.setViewportSize({width: 1200, height: 800});
     await page.evaluate(() => { views.count('alerts', 0, 'bad'); views.show('alerts', true); });
     assert.equal(await page.locator('.hc-nav>a:has-text("Alerts") .hc-alert').count(), 0);
@@ -71,11 +113,60 @@ const serve = () => new Promise(done => {
     assert.equal(await page.evaluate(() => document.activeElement.id), 'find');
     await page.keyboard.type('/x');
     assert.equal(await page.locator('#find').inputValue(), '/x');
+    for (const key of ['Control+k', 'Meta+k']) {
+      await page.locator('#main').focus();
+      await page.keyboard.press(key);
+      assert.ok(await focused(page.locator('#find')));
+      assert.deepEqual(await page.locator('#find').evaluate(n => [n.selectionStart, n.selectionEnd]), [0, 2]);
+    }
+    const name = page.getByRole('textbox', {name: /^Name/});
+    await name.fill('A fictional draft');
+    await page.keyboard.press('End');
+    await page.keyboard.press('/');
+    for (const key of ['Control+k', 'Meta+k']) {
+      await page.keyboard.press(key);
+      assert.ok(await focused(name));
+    }
+    assert.equal(await name.inputValue(), 'A fictional draft/');
+    await page.evaluate(() => {
+      const editable = document.createElement('div');
+      editable.id = 'rich'; editable.contentEditable = true; editable.textContent = 'Another draft';
+      document.querySelector('#main').append(editable); editable.focus();
+    });
+    await page.keyboard.press('End');
+    await page.keyboard.press('/');
+    await page.keyboard.press('Control+k');
+    assert.ok(await focused(page.locator('#rich')));
+    assert.equal(await page.locator('#rich').textContent(), 'Another draft/');
+    await page.locator('#main').focus();
+    await page.evaluate(() => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key:'/', bubbles:true, isComposing:true})));
+    assert.ok(await focused(page.locator('#main')));
+    await page.evaluate(() => document.querySelector('#main').addEventListener('keydown', e => e.preventDefault(), {once:true}));
+    await page.keyboard.press('/');
+    assert.ok(await focused(page.locator('#main')));
+    await page.locator('#edit').press('Enter');
+    const draft = page.getByRole('textbox', {name: 'Draft', exact: true});
+    await draft.fill('Keep this draft');
+    await page.keyboard.press('End');
+    await page.keyboard.press('/');
+    await page.keyboard.press('Control+k');
+    assert.ok(await focused(draft));
+    assert.equal(await draft.inputValue(), 'Keep this draft/');
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
+    assert.ok(await focused(page.locator('#editor-close')));
+    await page.keyboard.press('Control+k');
+    assert.ok(await focused(page.locator('#editor-find')));
+    await page.keyboard.press('Escape');
+    assert.ok(await focused(page.locator('#edit')));
     for (const [key, want] of [['Escape', false], ['Enter', false], ['Delete', true]]) {
       await page.locator('#del').click();
       assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Cancel');
-      if (key === 'Delete') await page.locator('dialog').getByRole('button', {name: 'Delete'}).click(); else await page.keyboard.press(key);
-      await page.waitForFunction(() => !document.querySelector('dialog'));
+      await page.keyboard.press('Control+k');
+      await page.keyboard.press('/');
+      assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Cancel');
+      if (key === 'Delete') await page.getByRole('dialog', {name: 'Delete cinema?'}).getByRole('button', {name: 'Delete'}).click(); else await page.keyboard.press(key);
+      await page.waitForFunction(() => !document.querySelector('dialog[open]') && !document.querySelector('dialog:not(#editor)'));
       assert.equal(await page.evaluate(() => window.answer), want, key);
     }
     await page.locator('#go').click();
