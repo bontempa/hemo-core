@@ -1,12 +1,12 @@
 # hemo suite interface
 
-Hemoscout, Hemodock, Hemofiles, Hemovane and HemoGate are one family. `assets/ui.css` and `assets/ui.js` hold everything they
-share; an app's own style holds only what is unique to it. Change a shared part here, then sync all five.
+Hemoscout, Hemodock, Hemofiles, Hemovane and HemoGate are one family. The shared styles and browser adapters live in
+`assets/`; the shared browser policy lives in `browser/`. Change a shared part here, then sync the consumers.
 
 ## Rules
 
 1. **Load order in `<head>`:** shared style, shared script, app style. The script sets the theme before the first paint.
-   Hosts that embed one page use `hemocore.ui.STYLE` and `hemocore.ui.SCRIPT` (`snapshot.py APP --page`). Hosts that serve
+   Hosts that embed one page use `hemocore.ui.STYLE` and `hemocore.ui.SCRIPT` (`snapshot.py APP --page --browser-wasm FILE`). Hosts that serve
    files use `ui.css` and `ui.js` (`--web`).
 2. **Colours come from the shared tokens.** No literal colours in app styles, except inside artwork. Both themes must work.
    Surfaces: `--bg --card --sink --raised --track --tint`. Lines: `--line --divider`. Text: `--text --muted --dim`.
@@ -41,5 +41,38 @@ only `auto`, `dark` or `light`; servers must ignore it.
 
 ## Tests
 
-`node tests/ui.cjs` and `node tests/browser.cjs` with `playwright-core` resolvable and `CHROMIUM` set.
+`node tests/ui.cjs`, `node tests/browser.cjs` and `node tests/integration.cjs`; see the [verification setup](README.md#verification).
 `SHOTS=DIR` also saves pictures of `tests/gallery.html`.
+
+## Adopt the Blood browser policy
+
+Generate from a reviewed core tree; don't hand-edit generated snapshots. Preserve `Hemo.*`, the order of the classic script,
+the `mountSearch` module path and asset MIME types. `hc_version() == 1` is the private binary interface between the generated
+assets and their matching policy; consumers use the existing named APIs, not raw exports. Search lowercases with the browser's
+Unicode rules and compares UTF-16 code units in Blood; it neither normalizes input nor changes permission or server search rules.
+The boot is synchronous because scripts already use `Hemo` before the page is parsed and the theme must apply on first paint.
+
+For a page with restrictive CSP, allow **only** `'wasm-unsafe-eval'` in the applicable `script-src` alongside its current entries.
+Never add `'unsafe-eval'`, broaden any origin allowlist, or change the inline-script policy. Apply the allowance only to documents
+that actually initialize this adapter. The browser rejects WASM without it and the adapter deliberately has no JS fallback.
+The policy has no WASM imports, adds no asset route or contact with a service, and works with `connect-src 'none'`. Existing HTML
+using these assets but not ready for this CSP or WebAssembly must keep its previous snapshot until the host is updated.
+
+| Consumer | Snapshot and activation gate |
+| --- | --- |
+| Hemofiles | `--web` at the server package root. Keep the four explicit `/hemocore/` static routes and ship the generated files. Keep the app's existing HTML WASM allowance, source-path 404s and same-origin rules. Exercise archive filter, IME/Escape, selection and theme on the joined server; distinguish member filtering from server-wide search. |
+| Hemodock | `--page` at the selected package root. Keep `page.blood`'s head order. Add the WASM token to the page policy in `http.blood` and update the matching header fixture without changing other directives. Re-run the real dashboard's logs, confirmation and navigation/browser tests. |
+| Hemoscout | `--page` at the server root. Update the HTML response CSP and the preview's CSP in `docs/preview.py`. Verify the nested-base preview and compiled dashboard; rerun `outcomes_ui.mjs` and `ui_settings.mjs`. |
+| Hemovane | `--page` at the server root. Keep `page.blood`'s existing style/script order and add or retain the WASM token in the dashboard CSP in `serve.blood`. Test actual page startup and settings, charts and navigation. |
+| HemoGate | `--page` at the Gate root. Keep standalone `gate_ui.blood` embedding the constants. Regenerate and check `suite/web/extract-ui.py` output, then update the suite admin document's `script-src` and its browser fixture. Exercise standalone and suite admin separately: a check of the inline page cannot cover the external suite script. Don't change login or proxied responses. |
+| Homepage | `--web` at `blood/core`. Stage only the generated `search.js` and `search.css` into the Homepage shell (`blood/ui/build.sh`); do not overwrite the Homepage's app-owned `ui.js` or `ui.css`. Retain the app WASM allowance if a CSP is set. Bump its shell/cache identity and test an already-installed worker upgrade, then an offline container filter from the new cache. |
+
+Node VM fixtures that evaluate the full generated script must expose `atob` and `TextEncoder` in their sandbox (plus the normal
+JS `WebAssembly` intrinsic). Tests that merely extract `STYLE` and `SCRIPT` can retain their existing markers. CSP and startup
+are browser gates, not something a JS extraction or native header-only test can prove.
+
+The host still owns DOM construction and attributes, focus and native events, file-row discovery/hiding, browser Unicode
+lowercasing, cookie/media I/O, and timeouts. `nav` keeps opaque caller IDs and DOM lookup maps, including the stored `current`
+ID and the element state used to apply Blood's menu and focus decisions. `confirm` still uses native dialog and Promise
+lifecycle with an explicit accept click; `status` and `toast` still apply DOM labels/classes. Further migration should start
+with `confirm`'s result transition and `nav`'s selected/visible ID state, retaining DOM application in the host adapter.

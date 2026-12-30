@@ -8,19 +8,24 @@ Shared Blood utilities and browser components for Hemo Suite developers. Each ap
 
 Use `snapshot.py` to copy the helpers into a Blood package. Choose `--web` for separate CSS and JavaScript, `--page` for a single embedded page, or neither for the Blood helpers alone.
 
-Pure source for Blood 0.0.25. No entry point, host effects, FFI grants or external packages. Only the bundled standard library is used, so there is no dependency lock to generate here. Keep each application’s existing manifest and lockfile; pin any of its upstream `anomalyco/blood` packages to `427981f4d5a53da52eaa1f70b75170bd23c2de46`. Neither an interpreter nor a checkout of core is needed by a built application.
+The six native namespaces use only Blood 0.0.28 and its standard library. The separate `browser/` package adds a versioned WASM policy with no host imports or external dependencies. Each application owns its manifest and lockfile independently. Neither an interpreter nor a checkout of core is needed by a built application.
 
 ## Create and verify a snapshot
 
-From this directory, point `APP` at the actual package containing `package.blood`, not necessarily the repository root. Use a clean working copy. For example, to include the web assets used by Hemofiles:
+From this directory, point `APP` at the actual package containing `package.blood`, not necessarily the repository root. Use a clean working copy and an absolute external `OUT` directory. For example, to include the web assets used by Hemofiles:
 
 ```sh
-python3 -B snapshot.py "$APP" --web
-python3 -B snapshot.py "$APP" --web --check
+blood --version | awk '$2 == "0.0.28" { ok = 1 } END { exit !ok }' || exit 1
+(cd browser && blood build browser.hc_version --emit cdylib --target wasm32-unknown-unknown --opt z --lto full -o "$OUT/browser.wasm")
+sha256sum "$OUT/browser.wasm"
+python3 -B snapshot.py "$APP" --web --browser-wasm "$OUT/browser.wasm"
+python3 -B snapshot.py "$APP" --web --browser-wasm "$OUT/browser.wasm" --check
 (cd "$APP/hemocore" && sha256sum -c SHA256SUMS)
 ```
 
 The `--page` mode adds a generated `ui.blood` for an embedded dashboard, as used by HemoGate. A snapshot is a new `hemocore/` subtree with the six namespaces, optional static assets and sorted checksums. The printed ID hashes that manifest, not timestamps or paths. Track this subtree with the app. To upgrade, first move the old subtree **outside** the package, generate the new one, review the diff and test the host. The script refuses existing destinations and does not merge local edits. `--check` compares file names and bytes with this checkout. No manifest edit or runtime search path is needed. Make sure packaging scripts include nested sources. Serve only the web assets, never a whole source directory.
+
+`--web` and `--page` both require `--browser-wasm` built from the same checkout with Blood 0.0.28. Use that same artifact for generation and `--check`. If `--check` already passes with the new artifact, leave the snapshot unchanged. Source-only generation needs neither flag. The JavaScript under `assets/` is a set of build inputs, not the served scripts. Browser policy bytes are embedded in the generated scripts so the classic `Hemo` API and module `mountSearch` remain synchronous, with no new URL, network dependency or WASM MIME mapping. See [UI.md](UI.md) for CSP and individual consumer gates.
 
 ## Contracts and opt-in adapters
 
@@ -53,10 +58,13 @@ Use a separate empty mount outside forms, and nonnested `[data-hc-name]` rows. R
 
 ## Verification
 
-With Blood 0.0.25, private physical `BLOOD_CACHE_DIR` and disposable `TMPDIR` outside the checkout, run:
+With Blood 0.0.28, private physical `BLOOD_CACHE_DIR` and disposable `TMPDIR` outside the checkout, run:
 
 ```sh
-blood check && blood lint && blood test && python3 -B tests/consumer.py
+blood check && blood lint && blood test --engine native && blood test --engine vm
+(cd browser && blood check && blood lint && blood test --engine native && blood test --engine vm)
+export HEMOCORE_BROWSER_WASM="$OUT/browser.wasm" HEMOCORE_PAGE_EXPORT="$OUT/page.html"
+python3 -B tests/consumer.py
 ```
 
-The temporary package builds a native release, writes a fictional history, reopens it in another process and rejects damaged bytes. Python is only a test and sync tool. For UI tests use Node with `playwright-core` resolvable and `CHROMIUM` pointing to a local Chrome executable: `node tests/browser.cjs` and `node tests/ui.cjs`. All browser requests are intercepted locally. Application activation, endpoint parity, installed-shell upgrades and app-specific tests belong in the consuming application.
+The fixture verifies checksums for each snapshot mode, rejects modified files, and builds a native release from a regenerated snapshot. That executable writes fictional history, reopens it in another process, rejects damaged bytes and emits the exact embedded CSS and JavaScript. Python is only a test and sync tool. For Chromium tests, make `playwright-core` resolvable, set `CHROMIUM` to a local executable and `HEMOCORE_ASSETS` to the absolute path of a verified `--web` snapshot's `hemocore` folder. Run `node tests/browser.cjs`, `node tests/ui.cjs` and `node tests/integration.cjs`. The last test uses the native-emitted `HEMOCORE_PAGE_EXPORT` and the static search module on the same page. Application activation, endpoint parity, installed-shell upgrades and app-specific tests belong in the consuming application.

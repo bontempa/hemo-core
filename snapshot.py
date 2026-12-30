@@ -1,5 +1,6 @@
 """Install a new, self-contained hemocore directory or compare it byte-for-byte."""
 import argparse
+from base64 import b64encode
 from hashlib import sha256
 from pathlib import Path
 import tempfile
@@ -9,6 +10,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('package', type=Path)
 parser.add_argument('--web', action='store_true', help='static files, for hosts that serve them')
 parser.add_argument('--page', action='store_true', help='ui.blood, for hosts that embed one page')
+parser.add_argument('--browser-wasm', type=Path, help='Blood browser ABI v1 artifact (required with --web/--page)')
 parser.add_argument('--check', action='store_true')
 args = parser.parse_args()
 package = args.package.resolve(strict=True)
@@ -18,11 +20,33 @@ target = package / 'hemocore'
 files = {p.name: p.read_bytes() for p in sorted((ROOT / 'hemocore').glob('*.blood'))}
 if not files:
     parser.error('missing Blood sources')
+if args.web or args.page:
+    if not args.browser_wasm:
+        parser.error('--browser-wasm is required with --web/--page')
+    wasm = args.browser_wasm.read_bytes()
+    if not wasm.startswith(b'\x00asm\x01\x00\x00\x00') or len(wasm) > 65536:
+        parser.error('expected a small WebAssembly v1 binary')
+    bootstrap = (ROOT / 'assets/browser-host.js').read_text()
+    token = '__HEMOCORE_BROWSER_WASM__'
+    if bootstrap.count(token) != 1:
+        parser.error('expected one browser WASM insertion point')
+    bootstrap = bootstrap.replace(token, b64encode(wasm).decode('ascii'))
+
+    def adapter(name):
+        text = (ROOT / 'assets' / name).read_text()
+        marker = '/* HEMOCORE_BROWSER_HOST */'
+        if text.count(marker) != 1:
+            parser.error(f'expected one browser host insertion point: {name}')
+        return text.replace(marker, bootstrap.rstrip())
+
+    ui = adapter('ui.js')
 if args.web:
-    for name in ('search.css', 'search.js', 'ui.css', 'ui.js'):
+    for name in ('search.css', 'ui.css'):
         files[name] = (ROOT / 'assets' / name).read_bytes()
+    files['search.js'] = adapter('search.js').encode()
+    files['ui.js'] = ui.encode()
 if args.page:
-    css, js = ((ROOT / 'assets' / name).read_text() for name in ('ui.css', 'ui.js'))
+    css, js = (ROOT / 'assets/ui.css').read_text(), ui
     if '"##' in css + js or '</style' in css or '</script' in js:
         parser.error('the shared page parts would end their container early')
     files['ui.blood'] = (

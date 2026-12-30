@@ -1,0 +1,66 @@
+namespace browser.tests
+
+test "literal UTF-16 code units are aligned and allow partial surrogate matches" {
+    let text: Vec<u8> = [97u8, 66u8, 0u8, 216u8, 0u8, 220u8]
+    assert browser.hc_contains(text.view_of(), [66u8, 0u8]) == 0u32
+    assert browser.hc_contains(text.view_of(), [0u8, 216u8]) == 1u32
+    assert browser.hc_contains(text.view_of(), [0u8, 220u8]) == 1u32
+    assert browser.hc_contains(text.view_of(), [97u8]) == 0u32
+    assert browser.hc_contains(text.view_of(), []) == 1u32
+}
+
+test "search summary and composing Escape" {
+    assert browser.hc_search_summary(0u32, 0u32) == 0u32
+    assert browser.hc_search_summary(9u32, 0u32) == 1u32
+    assert browser.hc_search_summary(9u32, 3u32) == 2u32
+    assert browser.hc_search_escape(true, true, true) == 0u32
+    assert browser.hc_search_escape(true, false, true) == 1u32
+    assert browser.hc_search_escape(true, false, false) == 0u32
+}
+
+test "theme rejects invalid input and honors media only in auto mode" {
+    assert browser.hc_theme_mode(std.bytes.of_str("dark")) == 1u32
+    assert browser.hc_theme_mode(std.bytes.of_str("lightx")) == 3u32
+    assert browser.hc_theme_light(0u32, true) == 1u32
+    assert browser.hc_theme_light(1u32, true) == 0u32
+    assert browser.hc_theme_light(2u32, false) == 1u32
+    assert browser.hc_theme_next(2u32) == 0u32
+}
+
+test "overflow placement, hidden selection and alert counts stay distinct" {
+    let rows: [u8; 8] = [1u8, 1u8, 1u8, 1u8, 9u8, 25u8, 3u8, 4u8]
+    let plan: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+    let counts: [f64; 8] = [0.0, 0.0, 0.0, 0.0, 1.5, 2.0, 0.0, 0.0]
+    assert browser.hc_nav_layout(rows, mut plan, true) == 1u32
+    assert plan[3] == 1u8 && plan[4] == 2u8 && plan[5] == 2u8 && plan[6] == 2u8 && plan[7] == 4u8
+    assert browser.hc_nav_badge(plan, counts) == 3.5
+    assert browser.hc_nav_menu(plan) == 1u32
+    assert browser.hc_nav_layout(rows, mut plan, false) == 0u32
+    assert plan[5] == 1u8 && plan[6] == 2u8
+    assert browser.hc_nav_badge(plan, counts) == 0.0
+}
+
+test "navigation opens, wraps, preserves modified keys, and closes on Escape" {
+    assert browser.hc_nav_disclosure(0u32, 0u8) == 1u32
+    assert browser.hc_nav_disclosure(1u32, 1u8) == 0u32
+    assert browser.hc_nav_disclosure(1u32, 7u8) == 3u32
+    assert browser.hc_nav_disclosure(2u32, 7u8) == 2u32
+    assert browser.hc_nav_focus(3u8) == 1u32
+    assert browser.hc_nav_focus(2u8) == 2u32
+    assert browser.hc_nav_key(1u32, true, true, false, 0, 2) == -2
+    assert browser.hc_nav_key(2u32, true, true, false, 0, 2) == -1
+    assert browser.hc_nav_key(3u32, false, false, true, -1, 2) == -4
+    assert browser.hc_nav_key(3u32, false, true, false, 0, 2) == 1
+    assert browser.hc_nav_key(2u32, false, true, false, 1, 2) == 0
+    assert browser.hc_nav_key(2u32, false, true, false, 0, 0) == -1
+}
+
+test "shortcuts do not bypass blocked targets" {
+    assert browser.hc_shortcut(std.bytes.of_str("K"), 1u8, false) == 2u32
+    assert browser.hc_shortcut(std.bytes.of_str("K"), 1u8, true) == 0u32
+    assert browser.hc_shortcut(std.bytes.of_str("K"), 3u8, false) == 0u32
+    assert browser.hc_shortcut(std.bytes.of_str("/"), 2u8, false) == 1u32
+    assert browser.hc_shortcut_target(1u32, true, true, true, false) == 0u32
+    assert browser.hc_shortcut_target(2u32, true, true, true, false) == 1u32
+    assert browser.hc_shortcut_target(2u32, true, true, true, true) == 0u32
+}

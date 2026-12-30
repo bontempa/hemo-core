@@ -2,6 +2,8 @@
    so the theme is set before the first paint. It never builds markup from strings of data. */
 (() => {
 'use strict';
+/* HEMOCORE_BROWSER_HOST */
+const hc = bootBrowserPolicy();
 const root = document.documentElement;
 const shapes = {
   overview: 'M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z',
@@ -75,29 +77,34 @@ function tool(button, name, text) {
 
 // Theme. A cookie, unlike local storage, is shared by apps on different ports of one host.
 const modes = ['auto', 'dark', 'light'], bright = matchMedia('(prefers-color-scheme:light)');
-let mode = 'auto', control = null;
+let mode = 0, control = null;
 function readMode() {
   try {
     const found = /(?:^|;\s*)hemo_theme=(\w+)/.exec(document.cookie);
-    if (found && modes.includes(found[1])) mode = found[1];
+    if (found) {
+      const next = hc.themeMode(found[1]);
+      if (next < modes.length) mode = next;
+    }
   } catch {}
 }
 function paint() {
-  const light = mode === 'auto' ? bright.matches : mode === 'light';
+  const light = hc.themeLight(mode, bright.matches);
   root.dataset.theme = light ? 'light' : 'dark';
   const meta = document.querySelector('meta[name=theme-color]');
   if (meta) meta.content = light ? '#f6f8fc' : '#101319';
-  if (control) tool(control, mode, 'Theme: ' + mode + '. Switch to ' + modes[(modes.indexOf(mode) + 1) % 3]);
+  if (control) tool(control, modes[mode], 'Theme: ' + modes[mode] + '. Switch to ' + modes[hc.themeNext(mode)]);
 }
 function setTheme(next) {
-  if (!modes.includes(next)) return;
-  mode = next;
-  try { document.cookie = 'hemo_theme=' + mode + ';path=/;max-age=31536000;samesite=lax'; } catch {}
+  if (typeof next !== 'string') return;
+  const code = hc.themeMode(next);
+  if (code >= modes.length) return;
+  mode = code;
+  try { document.cookie = 'hemo_theme=' + modes[mode] + ';path=/;max-age=31536000;samesite=lax'; } catch {}
   paint();
 }
 function theme(button) {
   control = button;
-  button.onclick = () => setTheme(modes[(modes.indexOf(mode) + 1) % 3]);
+  button.onclick = () => setTheme(modes[hc.themeNext(mode)]);
   paint();
 }
 const reread = () => { if (!document.hidden) { readMode(); paint(); } };
@@ -133,6 +140,11 @@ function nav(mount, items) {
     const choices = options();
     (last ? choices.at(-1) : choices[0])?.focus();
   }
+  function disclosure(event, eligible = true, restoreFocus = false) {
+    const action = hc.navDisclosure(event, (!menu.hidden ? 1 : 0) | (eligible ? 2 : 0) | (restoreFocus ? 4 : 0));
+    if (action === 1) open();
+    else if (action) close(action === 3);
+  }
   function link(item) {
     const a = el('a');
     a.href = item.href || '#' + item.id;
@@ -143,86 +155,75 @@ function nav(mount, items) {
   }
   function mark(node, value, tone) {
     put(node, value ?? '');
-    node.className = +value > 0 && tone ? 'hc-alert hc-' + tone : '';
+    node.className = hc.navAlert(+value, !!tone) ? 'hc-alert hc-' + tone : '';
   }
   function layout() {
     const focused = document.activeElement;
-    const shown = items.filter(x => !hidden.has(x.id)), bar = shown.filter(x => !x.more);
-    const fits = shown.length <= 5 && bar.length === shown.length;
-    const wraps = phone.matches && !fits;
-    // More stands for the views it hides at this width: their alerts, and the open one.
-    const within = shown.filter(x => x.more || wraps && bar.indexOf(x) >= 4);
+    const badges = items.map(x => alerts.get(x.id));
+    const plan = hc.navLayout(items.map((x, i) =>
+      (!hidden.has(x.id) ? 1 : 0) | (x.more ? 2 : 0) | (x.id === current ? 4 : 0) |
+      (badges[i] ? 8 : 0) | (badges[i]?.tone === 'bad' ? 16 : 0)),
+      badges.map(b => b?.value ?? 0), phone.matches);
     let replacement;
     // Toggle visibility here rather than in CSS so layout can capture focus before hiding it.
-    for (const x of items) {
-      const nodes = links.get(x.id), overflow = within.includes(x);
+    for (const [i, x] of items.entries()) {
+      const nodes = links.get(x.id), placement = plan.layout[i];
       const low = nodes.at(-1), top = x.more ? null : nodes[0];
-      low.hidden = !overflow;
+      low.hidden = !(placement & 2);
       if (top) {
-        top.hidden = hidden.has(x.id) || overflow;
+        top.hidden = !(placement & 1);
         if (focused === low && !top.hidden) replacement = top;
       }
+      for (const a of nodes) {
+        if (placement & 4) a.setAttribute('aria-current', 'page');
+        else a.removeAttribute('aria-current');
+      }
     }
-    more.hidden = within.length === 0;
+    more.hidden = !(plan.menu & 1);
     if (more.hidden) close();
     if (mount.contains(focused) && focused.hidden) {
       // A resize or show() can remove the focused control. Prefer the same
       // destination, then More, then the active or first remaining bar link.
-      (replacement || (!more.hidden ? more : mount.querySelector(':scope > a[aria-current]:not([hidden])') ||
-        mount.querySelector(':scope > a:not([hidden])')))?.focus();
+      const target = hc.navFocus((replacement ? 1 : 0) | (!more.hidden ? 2 : 0));
+      (target === 1 ? replacement : target === 2 ? more : mount.querySelector(':scope > a[aria-current]:not([hidden])') ||
+        mount.querySelector(':scope > a:not([hidden])'))?.focus();
     }
-    const inside = within.filter(x => alerts.has(x.id)).map(x => alerts.get(x.id));
-    mark(more.lastChild, inside.reduce((n, x) => n + x.value, 0) || '', inside.some(x => x.tone === 'bad') ? 'bad' : inside[0]?.tone);
-    if (within.some(x => x.id === current)) more.setAttribute('aria-current', 'true');
+    mark(more.lastChild, plan.total || '', plan.tone === 1 ? 'bad' : badges[plan.tone - 2]?.tone);
+    if (plan.menu & 2) more.setAttribute('aria-current', 'true');
     else more.removeAttribute('aria-current');
   }
   function select(id) {
     current = id;
-    for (const [key, nodes] of links) for (const a of nodes) {
-      if (key === id) a.setAttribute('aria-current', 'page');
-      else a.removeAttribute('aria-current');
-    }
     layout();
-    close(menu.contains(document.activeElement));
+    disclosure(4, true, menu.contains(document.activeElement));
   }
   for (const item of items) {
     if (!item.more) mount.append(link(item));
     menu.append(link(item));
   }
   mount.append(more, menu);
-  more.onclick = () => { if (menu.hidden) open(); else close(false); };
+  more.onclick = () => disclosure(0);
   menu.addEventListener('click', e => {
-    if (!e.defaultPrevented && e.target.closest('a') && !(e.ctrlKey || e.metaKey || e.shiftKey || e.altKey)) {
-      close(e.detail === 0 && menu.contains(document.activeElement));
-    }
+    disclosure(1, !e.defaultPrevented && e.target.closest('a') && !(e.ctrlKey || e.metaKey || e.shiftKey || e.altKey),
+      e.detail === 0 && menu.contains(document.activeElement));
   });
   mount.addEventListener('focusout', e => {
-    if (inMore(e.target) && !inMore(e.relatedTarget)) close(false);
+    disclosure(2, inMore(e.target) && !inMore(e.relatedTarget));
   });
-  document.addEventListener('click', e => { if (!inMore(e.target)) close(false); });
+  document.addEventListener('click', e => disclosure(3, !inMore(e.target)));
   mount.addEventListener('keydown', e => {
     if (e.defaultPrevented || !inMore(e.target)) return;
-    if (e.key === 'Escape' && !menu.hidden) {
-      e.preventDefault();
+    const choices = options();
+    const key = ['Escape', 'ArrowDown', 'ArrowUp', 'Home', 'End'].indexOf(e.key) + 1;
+    const action = hc.navKey(key, e.ctrlKey || e.metaKey || e.shiftKey || e.altKey,
+      !menu.hidden, e.target === more, choices.indexOf(e.target), menu.contains(e.target) ? choices.length : 0);
+    if (action === -1) return;
+    e.preventDefault();
+    if (action === -2) {
       e.stopPropagation();
       close(true);
-      return;
-    }
-    if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
-    if (e.target === more && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
-      e.preventDefault();
-      open(e.key === 'ArrowUp');
-    } else if (!menu.hidden && menu.contains(e.target)) {
-      const choices = options(), index = choices.indexOf(e.target), count = choices.length;
-      let next;
-      if (e.key === 'ArrowDown') next = (index + 1) % count;
-      else if (e.key === 'ArrowUp') next = (index + count - 1) % count;
-      else if (e.key === 'Home') next = 0;
-      else if (e.key === 'End') next = count - 1;
-      else return;
-      e.preventDefault();
-      choices[next]?.focus();
-    }
+    } else if (action < -2) open(action === -4);
+    else choices[action]?.focus();
   });
   phone.addEventListener('change', layout);
   layout();
@@ -232,7 +233,7 @@ function nav(mount, items) {
     // tone (warn, bad, info) turns a plain count into an alert.
     count(id, value, tone) {
       for (const a of links.get(id) || []) mark(a.lastChild, value, tone);
-      if (tone && +value > 0) alerts.set(id, { value: +value, tone }); else alerts.delete(id);
+      if (hc.navAlert(+value, !!tone)) alerts.set(id, { value: +value, tone }); else alerts.delete(id);
       layout();
     },
     show(id, on) {
@@ -244,9 +245,9 @@ function nav(mount, items) {
 }
 
 // One vocabulary for the connection: live, connecting, paused, offline.
-const states = { live: ['ok', 'Live'], connecting: ['warn', 'Connecting…'], paused: ['', 'Paused'], offline: ['bad', 'Offline'] };
+const states = [['ok', 'Live'], ['warn', 'Connecting…'], ['', 'Paused'], ['bad', 'Offline']];
 function status(node, state, text) {
-  const [tone, word] = states[state];
+  const [tone, word] = states[hc.status(state)];
   node.classList.add('hc-status', 'hc-dot');
   for (const x of ['ok', 'warn', 'bad']) node.classList.toggle('hc-' + x, x === tone);
   put(node, text || word);
@@ -256,7 +257,7 @@ function toast(message, bad) {
   node.setAttribute('role', bad ? 'alert' : 'status');
   const open = [...document.querySelectorAll('dialog[open]')].pop();
   (open || document.body).append(node);
-  setTimeout(() => node.remove(), bad ? 6000 : 2600);
+  setTimeout(() => node.remove(), hc.toastMs(!!bad));
 }
 let serial = 0;
 // Resolves true only when the named button was pressed. Cancel has the first focus.
@@ -288,22 +289,22 @@ function confirm({ title, note, items = [], accept = 'Continue', danger }) {
 // "/" and Ctrl/Cmd+K reach the page's search box.
 function searchKey(find) {
   document.addEventListener('keydown', e => {
-    if (e.defaultPrevented || e.isComposing) return;
-    const slash = e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey;
-    const palette = (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k';
-    if (!slash && !palette) return;
+    const kind = hc.shortcut(e.key.toLowerCase(), (e.ctrlKey || e.metaKey ? 1 : 0) | (e.shiftKey ? 2 : 0) |
+      (e.altKey ? 4 : 0), e.defaultPrevented || e.isComposing);
+    if (!kind) return;
     const input = typeof find === 'function' ? find() : find;
     if (!input || !input.checkVisibility({ visibilityProperty: true })) return;
     const path = e.composedPath();
-    if ((slash || !path.includes(input)) && path.some(node =>
-      node instanceof Element && (node.isContentEditable || Element.prototype.matches.call(node, 'input,select,textarea,[role="textbox"],[role="combobox"]')))) return;
+    const editing = path.some(node =>
+      node instanceof Element && (node.isContentEditable || Element.prototype.matches.call(node, 'input,select,textarea,[role="textbox"],[role="combobox"]')));
     const dialog = path.find(node => node instanceof HTMLDialogElement && node.open);
-    if (dialog ? input.closest('dialog[open]') !== dialog : document.querySelector('dialog[open]')) return;
+    if (!hc.shortcutTarget(kind, true, path.includes(input), editing,
+      dialog ? input.closest('dialog[open]') !== dialog : !!document.querySelector('dialog[open]'))) return;
     input.focus();
     if (!input.matches(':focus')) return;
     e.preventDefault();
     input.select();
   });
 }
-window.Hemo = Object.freeze({ shapes, icon, el, put, label, tool, theme, setTheme, get mode() { return mode; }, nav, status, toast, confirm, searchKey });
+window.Hemo = Object.freeze({ shapes, icon, el, put, label, tool, theme, setTheme, get mode() { return modes[mode]; }, nav, status, toast, confirm, searchKey });
 })();

@@ -1,0 +1,196 @@
+namespace browser
+
+@export("hc_version")
+pub fn hc_version() -> u32 { 1u32 }
+
+// Matching is over UTF-16 code units, including lone surrogates. The browser
+// supplies its own locale-independent Unicode lowercasing before copying units.
+@export("hc_contains")
+pub fn hc_contains(text: [u8], query: [u8]) -> u32 {
+    let n = text.len()
+    let q = query.len()
+    if n % 2u64 != 0u64 || q % 2u64 != 0u64 || q > n { return 0u32 }
+    let i = 0u64
+    while i <= n - q {
+        let j = 0u64
+        while j < q && text[i + j] == query[j] { j += 1u64 }
+        if j == q { return 1u32 }
+        i += 2u64
+    }
+    0u32
+}
+
+@export("hc_search_summary")
+pub fn hc_search_summary(total: u32, matched: u32) -> u32 {
+    if total == 0u32 { return 0u32 }
+    if matched == 0u32 { return 1u32 }
+    2u32
+}
+
+@export("hc_search_escape")
+pub fn hc_search_escape(escape: bool, composing: bool, nonempty: bool) -> u32 {
+    if escape && !composing && nonempty { 1u32 } else { 0u32 }
+}
+
+fn same(input: [u8], value: str) -> bool {
+    let expected = std.bytes.of_str(value)
+    if input.len() != expected.len() { return false }
+    let i = 0u64
+    while i < input.len() {
+        if input[i] != expected[i] { return false }
+        i += 1u64
+    }
+    true
+}
+
+@export("hc_theme_mode")
+pub fn hc_theme_mode(value: [u8]) -> u32 {
+    if same(value, "auto") { 0u32 }
+    else if same(value, "dark") { 1u32 }
+    else if same(value, "light") { 2u32 }
+    else { 3u32 }
+}
+
+@export("hc_theme_next")
+pub fn hc_theme_next(mode: u32) -> u32 { (mode + 1u32) % 3u32 }
+
+@export("hc_theme_light")
+pub fn hc_theme_light(mode: u32, preference: bool) -> u32 {
+    if mode == 2u32 || (mode == 0u32 && preference) { 1u32 } else { 0u32 }
+}
+
+fn bit(n: u8, mask: u8) -> bool { (n & mask) != 0u8 }
+
+// Input row: visible=1, always More=2, selected=4, alert=8, bad alert=16.
+// Output row: bar=1, More=2, selected=4. One output row for each input row.
+// Returns More badge tone source (0:none, 1:bad, otherwise input index + 2).
+@export("hc_nav_layout")
+pub fn hc_nav_layout(rows: [u8], mut plan: [u8], compact: bool) -> u32 {
+    if rows.len() != plan.len() { return 0u32 }
+    let shown = 0u64
+    let pinned = false
+    for row in rows {
+        if bit(row, 1u8) {
+            shown += 1u64
+            if bit(row, 2u8) { pinned = true }
+        }
+    }
+    let wrap = compact && (shown > 5u64 || pinned)
+    let regular = 0u64
+    let tone = 0u32
+    let i = 0u64
+    while i < rows.len() {
+        let row = rows[i]
+        let output = row & 4u8
+        if bit(row, 1u8) {
+            let more = bit(row, 2u8)
+            if more || (wrap && regular >= 4u64) {
+                output |= 2u8
+                if bit(row, 16u8) { tone = 1u32 }
+                else if tone == 0u32 && bit(row, 8u8) { tone = i.to_u32() + 2u32 }
+            } else { output |= 1u8 }
+            if !more { regular += 1u64 }
+        }
+        plan[i] = output
+        i += 1u64
+    }
+    tone
+}
+
+@export("hc_nav_badge")
+pub fn hc_nav_badge(plan: [u8], counts: [f64]) -> f64 {
+    if plan.len() != counts.len() { return 0.0 }
+    let total = 0.0
+    let i = 0u64
+    while i < plan.len() {
+        if bit(plan[i], 2u8) && counts[i] > 0.0 { total += counts[i] }
+        i += 1u64
+    }
+    total
+}
+
+@export("hc_nav_menu")
+pub fn hc_nav_menu(plan: [u8]) -> u32 {
+    let visible = 0u32
+    for row in plan {
+        if bit(row, 2u8) {
+            visible = 1u32
+            if bit(row, 4u8) { return 3u32 }
+        }
+    }
+    visible
+}
+
+// Pick the same destination, More, the current bar link, or the first bar link.
+@export("hc_nav_focus")
+pub fn hc_nav_focus(candidates: u8) -> u32 {
+    if bit(candidates, 1u8) { 1u32 }
+    else if bit(candidates, 2u8) { 2u32 }
+    else { 3u32 }
+}
+
+// Event: toggle=0, link click=1, focus left=2, outside click=3, select=4.
+// Flags: open=1, eligible=2, should restore focus=4. Action: idle=0, open=1,
+// close=2, close and return focus=3.
+@export("hc_nav_disclosure")
+pub fn hc_nav_disclosure(event: u32, flags: u8) -> u32 {
+    let open = bit(flags, 1u8)
+    if event == 0u32 { return if open { 2u32 } else { 1u32 } }
+    if !open || !bit(flags, 2u8) { return 0u32 }
+    if (event == 1u32 || event == 4u32) && bit(flags, 4u8) { return 3u32 }
+    2u32
+}
+
+@export("hc_nav_alert")
+pub fn hc_nav_alert(value: f64, tone: bool) -> u32 {
+    if value > 0.0 && tone { 1u32 } else { 0u32 }
+}
+
+// Key codes: other=0, Escape=1, Down=2, Up=3, Home=4, End=5.
+// Action sentinels: no change=-1, close=-2, open first=-3, open last=-4.
+@export("hc_nav_key")
+pub fn hc_nav_key(key: u32, modified: bool, opened: bool, on_button: bool, index: i32, count: i32) -> i32 {
+    if key == 1u32 && opened { return -2 }
+    if modified { return -1 }
+    if on_button {
+        if key == 2u32 { return -3 }
+        if key == 3u32 { return -4 }
+        return -1
+    }
+    if !opened || count <= 0 { return -1 }
+    if key == 2u32 { (index + 1) % count }
+    else if key == 3u32 {
+        let next = (index + count - 1) % count
+        if next < 0 { count } else { next }
+    }
+    else if key == 4u32 { 0 }
+    else if key == 5u32 { count - 1 }
+    else { -1 }
+}
+
+// Modifiers: Ctrl or Cmd=1, Shift=2, Alt=4. Return 1 for slash, 2 for palette.
+@export("hc_shortcut")
+pub fn hc_shortcut(key: [u8], modifiers: u8, blocked: bool) -> u32 {
+    if blocked || bit(modifiers, 4u8) { return 0u32 }
+    if !bit(modifiers, 1u8) && same(key, "/") { return 1u32 }
+    if bit(modifiers, 1u8) && !bit(modifiers, 2u8) && (same(key, "k") || same(key, "K")) { return 2u32 }
+    0u32
+}
+
+@export("hc_shortcut_target")
+pub fn hc_shortcut_target(kind: u32, visible: bool, in_path: bool, editing: bool, blocked_dialog: bool) -> u32 {
+    if kind == 0u32 || !visible || blocked_dialog || ((kind == 1u32 || !in_path) && editing) { 0u32 }
+    else { 1u32 }
+}
+
+@export("hc_status")
+pub fn hc_status(name: [u8]) -> u32 {
+    if same(name, "live") { 0u32 }
+    else if same(name, "connecting") { 1u32 }
+    else if same(name, "paused") { 2u32 }
+    else if same(name, "offline") { 3u32 }
+    else { 4u32 }
+}
+
+@export("hc_toast_ms")
+pub fn hc_toast_ms(bad: bool) -> u32 { if bad { 6000u32 } else { 2600u32 } }

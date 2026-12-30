@@ -1,9 +1,11 @@
 // Contrast, layouts, keyboard use and theme sharing for assets/ui.css and assets/ui.js.
 const {chromium} = require('playwright-core'), assert = require('node:assert/strict'), http = require('node:http'), fs = require('node:fs'), path = require('node:path');
-const files = {'/': ['gallery.html', 'text/html'], '/ui.css': ['../assets/ui.css', 'text/css'], '/ui.js': ['../assets/ui.js', 'text/javascript']};
+const assets = process.env.HEMOCORE_ASSETS;
+assert(assets, 'Set HEMOCORE_ASSETS to a generated --web snapshot');
+const files = {'/': [path.join(__dirname, 'gallery.html'), 'text/html'], '/ui.css': [path.join(assets, 'ui.css'), 'text/css'], '/ui.js': [path.join(assets, 'ui.js'), 'text/javascript']};
 const serve = () => new Promise(done => {
   const s = http.createServer((q, r) => { const f = files[q.url]; if (!f) return r.writeHead(404).end();
-    r.writeHead(200, {'content-type': f[1]}).end(fs.readFileSync(path.join(__dirname, f[0]))); }).listen(0, '127.0.0.1', () => done(s));
+    r.writeHead(200, {'content-type': f[1]}).end(fs.readFileSync(f[0])); }).listen(0, '127.0.0.1', () => done(s));
 });
 (async () => {
   const one = await serve(), two = await serve(), at = s => `http://127.0.0.1:${s.address().port}/`;

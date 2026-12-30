@@ -1,0 +1,9 @@
+Package {
+    name: "browser"
+    toolchain: "0.0.28"
+    src: "."
+    entry: "browser.hc_version"
+    caps: []
+    test_caps: []
+    ffi: Ffi { symbols: ["hc_*"] }
+}

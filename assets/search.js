@@ -1,8 +1,11 @@
 // Local filtering only. Host owns the list, permissions and navigation.
+/* HEMOCORE_BROWSER_HOST */
+let policy;
 export function mountSearch(slot, list, label = 'Search') {
   if (slot.childNodes.length || slot.contains(list) || list.contains(slot)) {
     throw new Error('Provide a separate empty search mount');
   }
+  const hc = policy ??= bootBrowserPolicy();
   const bar = document.createElement('div');
   bar.className = 'hc-search';
   bar.setAttribute('role', 'search');
@@ -36,13 +39,13 @@ export function mountSearch(slot, list, label = 'Search') {
     for (const row of list.querySelectorAll('[data-hc-name]')) {
       if (row.hidden) continue;
       total++;
-      if (!row.dataset.hcName.toLowerCase().includes(query)) {
+      if (!hc.contains(row.dataset.hcName.toLowerCase(), query)) {
         filtered.add(row);
         row.setAttribute('data-hc-filtered', '');
       }
     }
-    status.textContent = !total ? 'No items' : filtered.size === total
-      ? 'No matches' : `${total - filtered.size} of ${total}`;
+    const matched = total - filtered.size;
+    status.textContent = ['No items', 'No matches', `${matched} of ${total}`][hc.searchSummary(total, matched)];
   }
   function reset() {
     input.value = '';
@@ -51,7 +54,7 @@ export function mountSearch(slot, list, label = 'Search') {
   }
   input.addEventListener('input', refresh);
   input.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && !event.isComposing && input.value) {
+    if (hc.searchEscape(event.key === 'Escape', event.isComposing, !!input.value)) {
       event.preventDefault();
       event.stopPropagation();
       reset();

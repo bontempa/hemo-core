@@ -1,6 +1,8 @@
 const {chromium} = require('playwright-core');
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const assets = process.env.HEMOCORE_ASSETS;
+assert(assets, 'Set HEMOCORE_ASSETS to a generated --web snapshot');
 
 (async () => {
   const browser = await chromium.launch({executablePath: process.env.CHROMIUM,
@@ -26,7 +28,7 @@ const path = require('node:path');
       if(url.origin !== 'http://fixture.invalid') return route.abort();
       if(url.pathname === '/') return route.fulfill({contentType:'text/html',body:markup});
       if(['/search.css','/search.js'].includes(url.pathname))
-        return route.fulfill({path:path.join(__dirname,'../assets',url.pathname)});
+        return route.fulfill({path:path.join(assets,url.pathname)});
       return route.abort();
     });
     await page.goto('http://fixture.invalid/');
