@@ -5,6 +5,9 @@ function bootBrowserPolicy() {
   const ex = new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports;
   ex.__wasm_call_ctors();
   if (ex.hc_version() !== 1) throw new Error('Incompatible hemo-core browser ABI');
+  for (const name of ['hc_nav_visibility', 'hc_search_tally', 'hc_confirm_accepted', 'hc_shortcut_dialog']) {
+    if (typeof ex[name] !== 'function') throw new Error('Regenerate assets with matching hemo-core browser WASM');
+  }
   const utf8 = new TextEncoder();
   let ptr = 0, capacity = 0;
   function scratch(size) {
@@ -48,7 +51,16 @@ function bootBrowserPolicy() {
     navKey: ex.hc_nav_key,
     navFocus: ex.hc_nav_focus,
     navDisclosure: ex.hc_nav_disclosure,
+    navVisibility: ex.hc_nav_visibility,
     navAlert: ex.hc_nav_alert,
+    searchTally(rows) {
+      const n = rows.length, offset = Math.ceil(n / 4) * 4;
+      const memory = scratch(offset + 8);
+      memory.set(rows);
+      ex.hc_search_tally(ptr, n, ptr + offset, 2);
+      const view = new DataView(memory.buffer, ptr + offset, 8);
+      return [view.getUint32(0, true), view.getUint32(4, true)];
+    },
     searchSummary: ex.hc_search_summary,
     searchEscape: ex.hc_search_escape,
     themeMode: value => textCall(ex.hc_theme_mode, value),
@@ -56,7 +68,9 @@ function bootBrowserPolicy() {
     themeLight: ex.hc_theme_light,
     status: name => textCall(ex.hc_status, name),
     toastMs: ex.hc_toast_ms,
+    confirmAccepted: ex.hc_confirm_accepted,
     shortcut: (key, ...args) => textCall(ex.hc_shortcut, key, ...args),
+    shortcutDialog: ex.hc_shortcut_dialog,
     shortcutTarget: ex.hc_shortcut_target
   };
 }

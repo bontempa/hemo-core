@@ -26,7 +26,7 @@ window.filterFixture = mountSearch($('#slot'), $('#items'));
     requests.push(req.url);
     const wasm = req.url !== '/blocked' ? " 'wasm-unsafe-eval'" : '';
     res.setHeader('Content-Security-Policy', `default-src 'none'; script-src 'self' 'unsafe-inline'${wasm}; style-src 'unsafe-inline'; connect-src 'none'; object-src 'none'`);
-    if (req.url === '/ok' || req.url === '/blocked') return res.writeHead(200, {'Content-Type':'text/html'}).end(page);
+    if (['/ok', '/blocked', '/stale'].includes(req.url)) return res.writeHead(200, {'Content-Type':'text/html'}).end(page);
     if (req.url === '/search.js') return res.writeHead(200, {'Content-Type':'text/javascript', 'X-Content-Type-Options':'nosniff'}).end(search);
     return res.writeHead(404).end();
   });
@@ -41,7 +41,8 @@ window.filterFixture = mountSearch($('#slot'), $('#items'));
       WebAssembly.Instance = new Proxy(WebAssembly.Instance, {construct(target, args) {
         const {exports} = Reflect.construct(target, args);
         if (exports.hc_version) ++window.bloodInstances;
-        return {exports: Object.fromEntries(Object.entries(exports).map(([name, value]) =>
+        const entries = Object.entries(exports).filter(([name]) => location.pathname !== '/stale' || name !== 'hc_search_tally');
+        return {exports: Object.fromEntries(entries.map(([name, value]) =>
           [name, !name.startsWith('hc_') ? value : (...a) => { window.bloodCalls.push(name); return value(...a); }]))};
       }});
     });
@@ -90,17 +91,75 @@ window.filterFixture = mountSearch($('#slot'), $('#items'));
     await p.locator('body').click({position:{x:3,y:3}});
     await p.evaluate(() => document.body.dispatchEvent(new KeyboardEvent('keydown', {key:'K', ctrlKey:true, bubbles:true, cancelable:true})));
     assert.equal(await p.locator(':focus').getAttribute('id'), 'find');
+
+    // Compare real row membership and status against the pre-port host algorithm.
+    await p.evaluate(() => {
+      for (const [name, hidden] of [['ΟΣ', false], ['οσ', false], ['é', false], ['e\u0301', false],
+        ['𐐀', false], ['\ud801x', false], ['ΟΣ', true]]) {
+        const node = document.createElement('button');
+        node.dataset.hcName = name;
+        node.hidden = hidden;
+        items.append(node);
+      }
+      filterFixture.refresh();
+    });
+    for (const query of ['', 'ος', 'οσ', 'é', 'e\u0301', '\ud801', '𐐨', 'hidden first', 'nope']) {
+      const result = await input.evaluate((el, query) => {
+        el.value = query;
+        el.dispatchEvent(new Event('input'));
+        const rows = [...document.querySelectorAll('#items [data-hc-name]')];
+        const total = rows.filter(row => !row.hidden).length;
+        const expected = rows.map(row => !row.hidden && !row.dataset.hcName.toLowerCase().includes(query.toLowerCase()));
+        return {total, expected, actual: rows.map(row => row.hasAttribute('data-hc-filtered'))};
+      }, query);
+      assert.deepEqual(result.actual, result.expected, `rows for ${JSON.stringify(query)}`);
+      const matched = result.total - result.expected.filter(Boolean).length;
+      assert.equal(await p.locator('output').textContent(), matched ? `${matched} of ${result.total}` : 'No matches');
+    }
+    await p.evaluate(() => {
+      navFixture.show('Pinned', 0); // Only boolean false hides a link.
+      navFixture.show('Five', false);
+    });
+    await more.press('ArrowDown');
+    const pinned = p.locator('.hc-menu a[href="#Pinned"]');
+    assert.equal(await pinned.isVisible(), true);
+    await more.focus();
+    await pinned.evaluate(el => {
+      const href = el.getAttribute('href');
+      el.removeAttribute('href');
+      el.dispatchEvent(new MouseEvent('click', {bubbles:true, cancelable:true, ctrlKey:true}));
+      el.addEventListener('click', e => e.preventDefault(), {once:true});
+      el.dispatchEvent(new MouseEvent('click', {bubbles:true, cancelable:true}));
+      el.setAttribute('href', href);
+    });
+    assert.equal(await more.getAttribute('aria-expanded'), 'true');
+    await p.keyboard.press('Escape');
+    assert.equal(await more.getAttribute('aria-expanded'), 'false');
+    for (const accept of [false, true]) {
+      await p.evaluate(() => { window.answer = Hemo.confirm({title:'Delete sample?', accept:'Delete', danger:true}); });
+      const dialog = p.getByRole('dialog', {name:'Delete sample?'});
+      assert.equal(await p.locator(':focus').textContent(), 'Cancel');
+      if (accept) await dialog.getByRole('button', {name:'Delete'}).click();
+      else await dialog.evaluate(el => el.close('Delete')); // The native return value is not approval.
+      assert.equal(await p.evaluate(() => window.answer), accept);
+    }
     assert.deepEqual(errors, []);
     const used = await p.evaluate(() => ({instances:bloodInstances, calls:[...new Set(bloodCalls)]}));
     assert.equal(used.instances, 2);
-    for (const op of ['theme_light','nav_layout','nav_badge','nav_key','nav_disclosure','nav_focus','nav_menu','nav_alert',
-      'contains','search_summary','search_escape','shortcut','shortcut_target'])
+    const required = ['theme_light','nav_layout','nav_badge','nav_key','nav_disclosure','nav_focus','nav_menu','nav_alert',
+      'contains','search_summary','search_escape','shortcut','shortcut_target','search_tally','nav_visibility','shortcut_dialog','confirm_accepted'];
+    for (const op of required)
       assert.ok(used.calls.includes('hc_' + op), op);
     assert.deepEqual(requests.filter(url => url !== '/favicon.ico'), ['/ok','/search.js']);
     await p.goto(root + '/blocked');
     assert.equal(await p.evaluate(() => typeof Hemo), 'undefined');
     assert.match(errors.join('\n'), /WebAssembly|wasm-unsafe-eval/);
-    console.log('Native-emitted UI and static search called 13 Blood operations; strict CSP, no runtime fetch and fail-closed startup verified');
+    errors.length = 0;
+    await p.goto(root + '/stale');
+    await p.waitForFunction(() => document.readyState === 'complete');
+    assert.equal(await p.evaluate(() => typeof Hemo), 'undefined');
+    assert.match(errors.join('\n'), /matching hemo-core browser WASM/);
+    console.log(`Native-emitted UI and static search called ${required.length} Blood operations; Unicode parity, strict CSP, no runtime fetch and fail-closed startup verified`);
   } finally {
     if (browser) await browser.close();
     await new Promise(done => server.close(done));

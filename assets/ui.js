@@ -140,8 +140,9 @@ function nav(mount, items) {
     const choices = options();
     (last ? choices.at(-1) : choices[0])?.focus();
   }
-  function disclosure(event, eligible = true, restoreFocus = false) {
-    const action = hc.navDisclosure(event, (!menu.hidden ? 1 : 0) | (eligible ? 2 : 0) | (restoreFocus ? 4 : 0));
+  function disclosure(event, eligible = true, restoreFocus = false, prevented = false, modified = false) {
+    const action = hc.navDisclosure(event, (!menu.hidden ? 1 : 0) | (eligible ? 2 : 0) | (restoreFocus ? 4 : 0) |
+      (prevented ? 8 : 0) | (modified ? 16 : 0));
     if (action === 1) open();
     else if (action) close(action === 3);
   }
@@ -180,13 +181,14 @@ function nav(mount, items) {
       }
     }
     more.hidden = !(plan.menu & 1);
-    if (more.hidden) close();
+    disclosure(5, more.hidden);
     if (mount.contains(focused) && focused.hidden) {
       // A resize or show() can remove the focused control. Prefer the same
       // destination, then More, then the active or first remaining bar link.
-      const target = hc.navFocus((replacement ? 1 : 0) | (!more.hidden ? 2 : 0));
-      (target === 1 ? replacement : target === 2 ? more : mount.querySelector(':scope > a[aria-current]:not([hidden])') ||
-        mount.querySelector(':scope > a:not([hidden])'))?.focus();
+      const active = mount.querySelector(':scope > a[aria-current]:not([hidden])');
+      const first = mount.querySelector(':scope > a:not([hidden])');
+      const target = hc.navFocus((replacement ? 1 : 0) | (!more.hidden ? 2 : 0) | (active ? 4 : 0) | (first ? 8 : 0));
+      [null, replacement, more, active, first][target]?.focus();
     }
     mark(more.lastChild, plan.total || '', plan.tone === 1 ? 'bad' : badges[plan.tone - 2]?.tone);
     if (plan.menu & 2) more.setAttribute('aria-current', 'true');
@@ -204,8 +206,8 @@ function nav(mount, items) {
   mount.append(more, menu);
   more.onclick = () => disclosure(0);
   menu.addEventListener('click', e => {
-    disclosure(1, !e.defaultPrevented && e.target.closest('a') && !(e.ctrlKey || e.metaKey || e.shiftKey || e.altKey),
-      e.detail === 0 && menu.contains(document.activeElement));
+    disclosure(1, e.target.closest('a'), e.detail === 0 && menu.contains(document.activeElement),
+      e.defaultPrevented, e.ctrlKey || e.metaKey || e.shiftKey || e.altKey);
   });
   mount.addEventListener('focusout', e => {
     disclosure(2, inMore(e.target) && !inMore(e.relatedTarget));
@@ -237,8 +239,9 @@ function nav(mount, items) {
       layout();
     },
     show(id, on) {
-      if (hidden.has(id) !== on) return;
-      if (on) hidden.delete(id); else hidden.add(id);
+      const action = hc.navVisibility(hidden.has(id), on === true ? 1 : on === false ? 0 : 2);
+      if (!action) return;
+      if (action === 1) hidden.delete(id); else hidden.add(id);
       layout();
     }
   };
@@ -278,10 +281,10 @@ function confirm({ title, note, items = [], accept = 'Continue', danger }) {
     no.type = yes.type = 'button';
     no.autofocus = true;
     no.onclick = () => box.close();
-    yes.onclick = () => { answer = true; box.close(); };
+    yes.onclick = () => { answer = hc.confirmAccepted(answer, true); box.close(); };
     row.append(no, yes);
     box.append(row);
-    box.onclose = () => { box.remove(); done(answer); };
+    box.onclose = () => { box.remove(); done(!!hc.confirmAccepted(answer, false)); };
     document.body.append(box);
     box.showModal();
   });
@@ -298,8 +301,9 @@ function searchKey(find) {
     const editing = path.some(node =>
       node instanceof Element && (node.isContentEditable || Element.prototype.matches.call(node, 'input,select,textarea,[role="textbox"],[role="combobox"]')));
     const dialog = path.find(node => node instanceof HTMLDialogElement && node.open);
-    if (!hc.shortcutTarget(kind, true, path.includes(input), editing,
-      dialog ? input.closest('dialog[open]') !== dialog : !!document.querySelector('dialog[open]'))) return;
+    const blocked = hc.shortcutDialog(!!dialog, !!dialog && input.closest('dialog[open]') === dialog,
+      !!document.querySelector('dialog[open]'));
+    if (!hc.shortcutTarget(kind, true, path.includes(input), editing, blocked)) return;
     input.focus();
     if (!input.matches(':focus')) return;
     e.preventDefault();

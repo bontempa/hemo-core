@@ -71,8 +71,9 @@ Node VM fixtures that evaluate the full generated script must expose `atob` and 
 JS `WebAssembly` intrinsic). Tests that merely extract `STYLE` and `SCRIPT` can retain their existing markers. CSP and startup
 are browser gates, not something a JS extraction or native header-only test can prove.
 
-The host still owns DOM construction and attributes, focus and native events, file-row discovery/hiding, browser Unicode
-lowercasing, cookie/media I/O, and timeouts. `nav` keeps opaque caller IDs and DOM lookup maps, including the stored `current`
-ID and the element state used to apply Blood's menu and focus decisions. `confirm` still uses native dialog and Promise
-lifecycle with an explicit accept click; `status` and `toast` still apply DOM labels/classes. Further migration should start
-with `confirm`'s result transition and `nav`'s selected/visible ID state, retaining DOM application in the host adapter.
+The host owns DOM construction and attributes, focus and native events, file-row discovery/hiding, browser Unicode
+lowercasing, cookie/media I/O, and timeouts. Blood tallies search results, decides `nav` visibility, disclosure and focus
+transitions, gates shortcuts using browser dialog facts, and latches explicit confirmation. `nav` retains opaque caller IDs
+and DOM lookup maps; `confirm` retains the native dialog and Promise lifecycle, and the host applies text and CSS classes.
+The v1 WASM additions are additive; rebuild the module from the same source tree before generating either browser snapshot.
+New adapters reject older modules missing those exports at boot instead of falling back to JavaScript.

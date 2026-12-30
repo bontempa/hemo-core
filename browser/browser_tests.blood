@@ -10,6 +10,11 @@ test "literal UTF-16 code units are aligned and allow partial surrogate matches"
 }
 
 test "search summary and composing Escape" {
+    let counts: [u32; 2] = [0u32, 0u32]
+    browser.hc_search_tally([0u8, 1u8, 2u8, 0u8, 2u8], mut counts)
+    assert counts[0] == 3u32 && counts[1] == 2u32
+    browser.hc_search_tally([], mut counts)
+    assert counts[0] == 0u32 && counts[1] == 0u32
     assert browser.hc_search_summary(0u32, 0u32) == 0u32
     assert browser.hc_search_summary(9u32, 0u32) == 1u32
     assert browser.hc_search_summary(9u32, 3u32) == 2u32
@@ -45,8 +50,19 @@ test "navigation opens, wraps, preserves modified keys, and closes on Escape" {
     assert browser.hc_nav_disclosure(1u32, 1u8) == 0u32
     assert browser.hc_nav_disclosure(1u32, 7u8) == 3u32
     assert browser.hc_nav_disclosure(2u32, 7u8) == 2u32
+    assert browser.hc_nav_disclosure(1u32, 11u8) == 0u32
+    assert browser.hc_nav_disclosure(1u32, 19u8) == 0u32
+    assert browser.hc_nav_disclosure(5u32, 3u8) == 2u32
+    assert browser.hc_nav_disclosure(5u32, 1u8) == 0u32
+    assert browser.hc_nav_visibility(false, 0u32) == 2u32
+    assert browser.hc_nav_visibility(true, 1u32) == 1u32
+    assert browser.hc_nav_visibility(true, 0u32) == 0u32
+    assert browser.hc_nav_visibility(false, 1u32) == 0u32
+    assert browser.hc_nav_visibility(false, 2u32) == 0u32
     assert browser.hc_nav_focus(3u8) == 1u32
     assert browser.hc_nav_focus(2u8) == 2u32
+    assert browser.hc_nav_focus(12u8) == 3u32
+    assert browser.hc_nav_focus(8u8) == 4u32
     assert browser.hc_nav_key(1u32, true, true, false, 0, 2) == -2
     assert browser.hc_nav_key(2u32, true, true, false, 0, 2) == -1
     assert browser.hc_nav_key(3u32, false, false, true, -1, 2) == -4
@@ -63,4 +79,11 @@ test "shortcuts do not bypass blocked targets" {
     assert browser.hc_shortcut_target(1u32, true, true, true, false) == 0u32
     assert browser.hc_shortcut_target(2u32, true, true, true, false) == 1u32
     assert browser.hc_shortcut_target(2u32, true, true, true, true) == 0u32
+    assert browser.hc_shortcut_dialog(false, false, false) == 0u32
+    assert browser.hc_shortcut_dialog(false, false, true) == 1u32
+    assert browser.hc_shortcut_dialog(true, false, true) == 1u32
+    assert browser.hc_shortcut_dialog(true, true, true) == 0u32
+    assert browser.hc_confirm_accepted(false, false) == 0u32
+    assert browser.hc_confirm_accepted(false, true) == 1u32
+    assert browser.hc_confirm_accepted(true, false) == 1u32
 }

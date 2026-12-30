@@ -34,17 +34,19 @@ export function mountSearch(slot, list, label = 'Search') {
   }
   function refresh() {
     resetRows();
-    const query = input.value.toLowerCase();
-    let total = 0;
-    for (const row of list.querySelectorAll('[data-hc-name]')) {
+    // Preserve browser Unicode lowercasing without normalization or case-fold substitution.
+    const query = input.value.toLowerCase(), rows = list.querySelectorAll('[data-hc-name]');
+    const facts = new Uint8Array(rows.length);
+    for (const [i, row] of rows.entries()) {
       if (row.hidden) continue;
-      total++;
-      if (!hc.contains(row.dataset.hcName.toLowerCase(), query)) {
+      if (hc.contains(row.dataset.hcName.toLowerCase(), query)) facts[i] = 2;
+      else {
+        facts[i] = 1;
         filtered.add(row);
         row.setAttribute('data-hc-filtered', '');
       }
     }
-    const matched = total - filtered.size;
+    const [total, matched] = hc.searchTally(facts);
     status.textContent = ['No items', 'No matches', `${matched} of ${total}`][hc.searchSummary(total, matched)];
   }
   function reset() {

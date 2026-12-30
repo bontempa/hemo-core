@@ -27,6 +27,20 @@ pub fn hc_search_summary(total: u32, matched: u32) -> u32 {
     2u32
 }
 
+// Rows: host-hidden=0, visible nonmatch=1, visible match=2.
+@export("hc_search_tally")
+pub fn hc_search_tally(rows: [u8], mut counts: [u32]) {
+    if counts.len() != 2u64 { return }
+    let total = 0u32
+    let matched = 0u32
+    for row in rows {
+        if row == 1u8 || row == 2u8 { total += 1u32 }
+        if row == 2u8 { matched += 1u32 }
+    }
+    counts[0] = total
+    counts[1] = matched
+}
+
 @export("hc_search_escape")
 pub fn hc_search_escape(escape: bool, composing: bool, nonempty: bool) -> u32 {
     if escape && !composing && nonempty { 1u32 } else { 0u32 }
@@ -122,23 +136,35 @@ pub fn hc_nav_menu(plan: [u8]) -> u32 {
 }
 
 // Pick the same destination, More, the current bar link, or the first bar link.
+// Candidate bits are 1, 2, 4, 8 respectively. Keep the v1 default (3).
 @export("hc_nav_focus")
 pub fn hc_nav_focus(candidates: u8) -> u32 {
     if bit(candidates, 1u8) { 1u32 }
     else if bit(candidates, 2u8) { 2u32 }
+    else if !bit(candidates, 4u8) && bit(candidates, 8u8) { 4u32 }
     else { 3u32 }
 }
 
-// Event: toggle=0, link click=1, focus left=2, outside click=3, select=4.
-// Flags: open=1, eligible=2, should restore focus=4. Action: idle=0, open=1,
+// Event: toggle=0, link click=1, focus left=2, outside click=3, select=4, layout=5.
+// Flags: open=1, eligible=2, restore focus=4, prevented=8, modified=16.
+// Action: idle=0, open=1,
 // close=2, close and return focus=3.
 @export("hc_nav_disclosure")
 pub fn hc_nav_disclosure(event: u32, flags: u8) -> u32 {
     let open = bit(flags, 1u8)
     if event == 0u32 { return if open { 2u32 } else { 1u32 } }
     if !open || !bit(flags, 2u8) { return 0u32 }
+    if event == 1u32 && (bit(flags, 8u8) || bit(flags, 16u8)) { return 0u32 }
     if (event == 1u32 || event == 4u32) && bit(flags, 4u8) { return 3u32 }
     2u32
+}
+
+// Only strict booleans are visibility commands. Other caller values are no-ops.
+@export("hc_nav_visibility")
+pub fn hc_nav_visibility(hidden: bool, on: u32) -> u32 {
+    if hidden && on == 1u32 { 1u32 } // reveal
+    else if !hidden && on == 0u32 { 2u32 } // hide
+    else { 0u32 }
 }
 
 @export("hc_nav_alert")
@@ -181,6 +207,17 @@ pub fn hc_shortcut(key: [u8], modifiers: u8, blocked: bool) -> u32 {
 pub fn hc_shortcut_target(kind: u32, visible: bool, in_path: bool, editing: bool, blocked_dialog: bool) -> u32 {
     if kind == 0u32 || !visible || blocked_dialog || ((kind == 1u32 || !in_path) && editing) { 0u32 }
     else { 1u32 }
+}
+
+@export("hc_shortcut_dialog")
+pub fn hc_shortcut_dialog(from_dialog: bool, same_dialog: bool, any_dialog: bool) -> u32 {
+    if (from_dialog && !same_dialog) || (!from_dialog && any_dialog) { 1u32 } else { 0u32 }
+}
+
+// The native dialog closes for several reasons; only an explicit accept latches.
+@export("hc_confirm_accepted")
+pub fn hc_confirm_accepted(accepted: bool, explicit_accept: bool) -> u32 {
+    if accepted || explicit_accept { 1u32 } else { 0u32 }
 }
 
 @export("hc_status")
