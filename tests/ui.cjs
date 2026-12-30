@@ -12,9 +12,15 @@ const serve = () => new Promise(done => {
     const context = await browser.newContext({colorScheme: 'dark'}), page = await context.newPage(), errors = [];
     page.on('pageerror', e => errors.push(e.message));
     await page.goto(at(one));
+    const ring = (locator, {inset = true, within = false} = {}) => locator.evaluate((el, {inset, within}) => {
+      const s = getComputedStyle(el);
+      return el.matches(within ? ':focus-within' : ':focus-visible') && s.outlineStyle === 'solid' && parseFloat(s.outlineWidth) >= 2 &&
+        (!inset || parseFloat(s.outlineOffset) < 0) && s.outlineColor !== 'rgba(0, 0, 0, 0)';
+    }, {inset, within});
     for (const mode of ['dark', 'light']) {
       await page.evaluate(m => Hemo.setTheme(m), mode);
-      const poor = await page.evaluate(() => {
+      await page.locator('#del').hover();
+      const {bad, dangerHover} = await page.evaluate(() => {
         const probe = document.body.appendChild(document.createElement('i')), canvas = document.createElement('canvas').getContext('2d', {willReadFrequently: true});
         const rgb = v => { probe.style.color = v; canvas.fillStyle = getComputedStyle(probe).color; canvas.fillRect(0, 0, 1, 1); return [...canvas.getImageData(0, 0, 1, 1).data].slice(0, 3); };
         const lum = c => c.map(x => (x /= 255) <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4).reduce((a, x, i) => a + x * [.2126, .7152, .0722][i], 0);
@@ -22,25 +28,93 @@ const serve = () => new Promise(done => {
         const pairs = [['var(--on-blue)', 'var(--blue)'], ['var(--blue)', 'var(--tint)'], ['var(--text)', 'var(--track)'], ...['green', 'orange', 'red'].map(t => ['var(--on-blue)', `var(--${t})`])];
         for (const f of ['text', 'muted', 'dim', 'blue', 'purple', 'cyan', 'green', 'orange', 'red']) for (const b of ['bg', 'card', 'sink', 'raised']) pairs.push([`var(--${f})`, `var(--${b})`]);
         for (const t of ['green', 'orange', 'red', 'blue']) pairs.push([`var(--${t})`, `color-mix(in srgb,var(--${t}) 12%,var(--card))`]);
+        const danger = getComputedStyle(document.querySelector('#del:hover'));
+        const dangerHover = ratio(danger.color, danger.backgroundColor);
+        const notice = getComputedStyle(document.querySelector('.hc-note'));
+        pairs.push([notice.color, notice.backgroundColor]);
         const bad = pairs.map(p => [...p, ratio(...p)]).filter(p => p[2] < 4.5).map(p => p.join(' '));
-        probe.remove(); return bad;
+        probe.remove(); return {bad, dangerHover};
       });
-      assert.deepEqual(poor, [], mode + ' contrast');
+      assert.deepEqual(bad, [], mode + ' contrast');
+      assert.ok(dangerHover >= 4.5, `${mode} danger hover contrast: ${dangerHover.toFixed(2)}:1`);
+      console.log(`${mode} danger hover: ${dangerHover.toFixed(2)}:1`);
+      await page.mouse.move(0, 0);
+      // Alerts is the last desktop link, flush with the end of the nav.
+      await page.evaluate(() => views.select('alerts'));
       for (const width of [320, 390, 800, 801, 999, 1000, 1440]) {
         await page.setViewportSize({width, height: 800});
         await page.waitForFunction(count => [...document.querySelectorAll('.hc-nav>:is(a,button)')].filter(n => n.checkVisibility()).length === count,
           width <= 800 ? 5 : 7, {timeout: 3000});
         await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
-        const r = await page.evaluate(() => ({ over: document.documentElement.scrollWidth - innerWidth,
-          bar: [...document.querySelectorAll('.hc-nav>:is(a,button)')].filter(n => n.checkVisibility()).map(n => { const b = n.getBoundingClientRect(); return [n.textContent, b.left, b.right, b.height]; }),
-          head: [...document.querySelectorAll('.hc-top .hc-brand,.hc-end>*')].map(n => { const b = n.getBoundingClientRect(); return [b.left, b.right]; }) }));
+        const r = await page.evaluate(() => {
+          const nav = document.querySelector('.hc-nav');
+          const visible = [...nav.children].filter(n => n.matches('a,button') && n.checkVisibility());
+          const last = visible.at(-1);
+          return {over: document.documentElement.scrollWidth - innerWidth,
+            bar: visible.map(n => { const b = n.getBoundingClientRect(); return [n.textContent, b.left, b.right, b.height]; }),
+            head: [...document.querySelectorAll('.hc-top .hc-brand,.hc-end>*')].map(n => { const b = n.getBoundingClientRect(); return [b.left, b.right]; }),
+            nav: {client: nav.clientWidth, scroll: nav.scrollWidth, right: nav.getBoundingClientRect().right,
+              lastIsActive: last.matches('a[href="#alerts"][aria-current="page"]')}};
+        });
         assert.ok(r.over <= 0, `${mode} ${width}: page is ${r.over}px too wide`);
         assert.equal(r.bar.length, width <= 800 ? 5 : 7, `${width}: navigation`);
         for (const list of [r.bar.map(b => b.slice(1)), r.head]) for (let i = 1; i < list.length; i++) assert.ok(list[i][0] >= list[i - 1][1] - 1, `${mode} ${width}: overlap ${JSON.stringify(list)}`);
-        if (width > 800) assert.ok(r.bar.at(-1)[2] <= r.head[1][0], `${width}: navigation meets status`);
+        if (width > 800) {
+          assert.ok(r.bar.at(-1)[2] <= r.head[1][0], `${width}: navigation meets status`);
+          assert.ok(r.nav.lastIsActive && Math.abs(r.nav.right - r.bar.at(-1)[2]) < 1,
+            `${mode} ${width}: current last destination has no trailing padding`);
+          assert.equal(r.nav.scroll, r.nav.client, `${mode} ${width}: last destination must not overflow the nav`);
+        }
         else assert.ok(r.bar.every(b => b[3] >= 42), 'touch height');
+        if (width <= 390) assert.ok(await page.locator('.hc-head').evaluate(el => {
+          const [seg, search] = [...el.querySelectorAll('.hc-seg, .hc-find')].map(n => n.getBoundingClientRect());
+          return search.top >= seg.bottom && search.width >= el.clientWidth - 1;
+        }), `${mode} ${width}: search uses a full row below the range control`);
       }
-      for (const [w, h] of [[1440, 620], [390, 844]]) if (process.env.SHOTS) { await page.setViewportSize({width: w, height: h}); await page.screenshot({path: `${process.env.SHOTS}/${mode}-${w}.png`}); }
+      for (const [width, height] of [[1440, 620], [390, 844]]) {
+        await page.setViewportSize({width, height});
+        await page.goto(at(one));
+        const current = page.locator('.hc-nav>a[aria-current=page]'), skip = page.getByRole('link', {name: 'Skip to content'});
+        await current.waitFor();
+        await page.keyboard.press('Tab');
+        assert.ok(await ring(skip, {inset: false}), `${mode} ${width}: keyboard reaches skip link`);
+        await page.keyboard.press('Enter');
+        assert.ok(await ring(page.locator('#main')), `${mode} ${width}: skip gives main visible keyboard focus`);
+        await page.keyboard.press('Control+k');
+        assert.ok(await ring(page.locator('.hc-find'), {within: true, inset: false}), `${mode} ${width}: search wrapper shows focus`);
+        await current.focus();
+        assert.ok(await ring(current), `${mode} ${width}: current destination remains visibly focusable`);
+        const chip = () => current.evaluate(el => [getComputedStyle(el, '::before').backgroundColor, getComputedStyle(el, '::after').borderTopWidth]);
+        const [fill, marker] = await chip();
+        assert.notEqual(fill, 'rgba(0, 0, 0, 0)');
+        assert.equal(marker, '2px');
+        await current.hover();
+        assert.deepEqual(await chip(), [fill, marker], 'hover does not erase current destination');
+        await page.mouse.move(0, 0);
+        if (process.env.SHOTS) {
+          await page.goto(at(one));
+          await page.screenshot({path: `${process.env.SHOTS}/${mode}-${width}.png`});
+        }
+      }
+      await page.setViewportSize({width: 780, height: 390});
+      const cdp = await context.newCDPSession(page);
+      await cdp.send('Emulation.setSafeAreaInsetsOverride', {insets: {left: 44, right: 31}});
+      await page.getByRole('button', {name: 'More'}).press('Enter');
+      const moreMenu = page.locator('.hc-menu');
+      assert.deepEqual(await moreMenu.evaluate(el => {
+        const b = el.getBoundingClientRect(); return [b.left, innerWidth - b.right];
+      }), [44, 31], `${mode}: landscape More respects asymmetric safe areas`);
+      assert.ok(await ring(moreMenu.getByRole('link', {name: 'Network'})), `${mode}: More link has keyboard focus`);
+      await page.keyboard.press('Enter');
+      const more = page.getByRole('button', {name: 'More'});
+      await page.waitForFunction(() => location.hash === '#network' && views.current === 'network');
+      assert.equal(await more.getAttribute('aria-current'), 'true');
+      await more.press('Enter');
+      assert.equal(await moreMenu.getByRole('link', {name: 'Network'}).getAttribute('aria-current'), 'page');
+      await page.keyboard.press('Escape');
+      await cdp.send('Emulation.setSafeAreaInsetsOverride', {insets: {}});
+      await cdp.detach();
+      await page.goto(at(one));
     }
     await page.setViewportSize({width: 390, height: 844});
     const more = page.getByRole('button', {name: 'More'}), focused = loc => loc.evaluate(n => n === document.activeElement);
@@ -273,6 +347,6 @@ const serve = () => new Promise(done => {
     assert.equal(await explicitMore.getAttribute('aria-expanded'), 'false');
     await expectFocus(explicitMore);
     assert.deepEqual(errors, []);
-    console.log('UI: contrast, 7 widths in 2 themes, More menu, search key, confirm, toast and shared theme OK');
+    console.log('UI: contrast (including danger hover), 7 widths in 2 themes, navigation and skip focus, More safe areas, search key, confirm, toast and shared theme OK');
   } finally { await browser.close(); one.close(); two.close(); }
 })().catch(e => { console.error(e); process.exitCode = 1; });

@@ -1,6 +1,6 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#101319"><title>hemo suite gallery</title><link rel="stylesheet" href="/ui.css"><script src="/ui.js"></script>
-<style>.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:var(--gap)}.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px}</style></head><body>
+<style>.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:var(--gap)}.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px}#matches{margin-top:var(--gap)}</style></head><body>
 <a class="hc-skip" href="#main">Skip to content</a>
 <header class="hc-top"><div class="hc-wrap"><a class="hc-brand" href="#"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="15" fill="#d3125f"/></svg>hemodemo</a><nav id="views" aria-label="Views"></nav>
 <div class="hc-end"><span id="state" role="status"></span><button id="theme"></button><button id="out"></button></div></div></header>
@@ -23,7 +23,7 @@ const editor = document.getElementById('editor');
 document.getElementById('edit').onclick = () => editor.showModal();
 document.getElementById('editor-close').onclick = () => editor.close();
 Hemo.searchKey(() => editor.open ? document.getElementById('editor-find') : null);
-addEventListener('hashchange', () => views.select(location.hash.slice(1)));
+addEventListener('hashchange', () => { if (location.hash !== '#main') views.select(location.hash.slice(1)); });
 document.getElementById('go').onclick=()=>Hemo.toast('Saved');
 document.getElementById('del').onclick=async()=>{window.answer=await Hemo.confirm({title:'Delete cinema?',note:'Its settings are removed.',items:['1 schedule'],accept:'Delete',danger:true})};
 </script></body></html>
