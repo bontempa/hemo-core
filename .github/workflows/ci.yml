@@ -31,25 +31,25 @@ jobs:
           blood check
           blood lint
           check_engines() {
-            local engine report
+            local expected=$1 engine report
             for engine in native vm; do
               report=$(blood test --offline --engine "$engine" --format=json)
-              python3 - "$engine" "$report" <<'PY'
+              python3 - "$engine" "$expected" "$report" <<'PY'
           import json, sys
-          result = json.loads(sys.argv[2])
+          result = json.loads(sys.argv[3])
           print(sys.argv[1], {k: result[k] for k in ('picked', 'passed', 'executed', 'cached', 'failed', 'skipped', 'refused', 'omitted')})
-          assert result['picked'] == result['passed'] == result['executed'] + result['cached'] == 6
+          assert result['picked'] == result['passed'] == result['executed'] + result['cached'] == int(sys.argv[2])
           assert all(result[k] == 0 for k in ('failed', 'skipped', 'refused', 'omitted'))
           PY
             done
           }
-          check_engines
+          check_engines 6
           export HEMOCORE_BROWSER_WASM="$RUNNER_TEMP/hemocore-browser.wasm"
           (
             cd browser
             blood check
             blood lint
-            check_engines
+            check_engines 7
             blood build browser.hc_version --emit cdylib --target wasm32-unknown-unknown --opt z --lto full -o "$HEMOCORE_BROWSER_WASM"
           )
           TMPDIR="$RUNNER_TEMP" HEMOCORE_PAGE_EXPORT="$RUNNER_TEMP/hemocore-page.html" python3 -B tests/consumer.py
