@@ -50,6 +50,9 @@ Generate from a reviewed core tree; don't hand-edit generated snapshots. Preserv
 the `mountSearch` module path and asset MIME types. `hc_version() == 1` is the private binary interface between the generated
 assets and their matching policy; consumers use the existing named APIs, not raw exports. Search lowercases with the browser's
 Unicode rules and compares UTF-16 code units in Blood; it neither normalizes input nor changes permission or server search rules.
+`mountSearch` caches lowered row names, keeps excluded rows while an extended query narrows, and packs remaining rows into bounded
+WASM batches (256 rows and 16,384 UTF-16 units per call). If the batch export is absent, a row exceeds the bound or a batch fails,
+the adapter falls back to the existing single-row `hc_contains` export; it still has no JavaScript containment fallback.
 The boot is synchronous because scripts already use `Hemo` before the page is parsed and the theme must apply on first paint.
 
 For a page with restrictive CSP, allow **only** `'wasm-unsafe-eval'` in the applicable `script-src` alongside its current entries.

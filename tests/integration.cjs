@@ -26,7 +26,7 @@ window.filterFixture = mountSearch($('#slot'), $('#items'));
     requests.push(req.url);
     const wasm = req.url !== '/blocked' ? " 'wasm-unsafe-eval'" : '';
     res.setHeader('Content-Security-Policy', `default-src 'none'; script-src 'self' 'unsafe-inline'${wasm}; style-src 'unsafe-inline'; connect-src 'none'; object-src 'none'`);
-    if (['/ok', '/blocked', '/stale'].includes(req.url)) return res.writeHead(200, {'Content-Type':'text/html'}).end(page);
+    if (['/ok', '/blocked', '/stale', '/nobatch'].includes(req.url)) return res.writeHead(200, {'Content-Type':'text/html'}).end(page);
     if (req.url === '/search.js') return res.writeHead(200, {'Content-Type':'text/javascript', 'X-Content-Type-Options':'nosniff'}).end(search);
     return res.writeHead(404).end();
   });
@@ -41,7 +41,9 @@ window.filterFixture = mountSearch($('#slot'), $('#items'));
       WebAssembly.Instance = new Proxy(WebAssembly.Instance, {construct(target, args) {
         const {exports} = Reflect.construct(target, args);
         if (exports.hc_version) ++window.bloodInstances;
-        const entries = Object.entries(exports).filter(([name]) => location.pathname !== '/stale' || name !== 'hc_search_tally');
+        const entries = Object.entries(exports).filter(([name]) =>
+          (location.pathname !== '/stale' || name !== 'hc_search_tally') &&
+          (location.pathname !== '/nobatch' || name !== 'hc_search_batch'));
         return {exports: Object.fromEntries(entries.map(([name, value]) =>
           [name, !name.startsWith('hc_') ? value : (...a) => { window.bloodCalls.push(name); return value(...a); }]))};
       }});
@@ -147,7 +149,7 @@ window.filterFixture = mountSearch($('#slot'), $('#items'));
     const used = await p.evaluate(() => ({instances:bloodInstances, calls:[...new Set(bloodCalls)]}));
     assert.equal(used.instances, 2);
     const required = ['theme_light','nav_layout','nav_badge','nav_key','nav_disclosure','nav_focus','nav_menu','nav_alert',
-      'contains','search_summary','search_escape','shortcut','shortcut_target','search_tally','nav_visibility','shortcut_dialog','confirm_accepted'];
+      'contains','search_batch','search_summary','search_escape','shortcut','shortcut_target','search_tally','nav_visibility','shortcut_dialog','confirm_accepted'];
     for (const op of required)
       assert.ok(used.calls.includes('hc_' + op), op);
     assert.deepEqual(requests.filter(url => url !== '/favicon.ico'), ['/ok','/search.js']);
@@ -159,7 +161,25 @@ window.filterFixture = mountSearch($('#slot'), $('#items'));
     await p.waitForFunction(() => document.readyState === 'complete');
     assert.equal(await p.evaluate(() => typeof Hemo), 'undefined');
     assert.match(errors.join('\n'), /matching hemo-core browser WASM/);
-    console.log(`Native-emitted UI and static search called ${required.length} Blood operations; Unicode parity, strict CSP, no runtime fetch and fail-closed startup verified`);
+    errors.length = 0;
+    // An older module without the batch export still filters through hc_contains.
+    await p.goto(root + '/nobatch');
+    await p.waitForFunction(() => document.readyState === 'complete' && !!window.filterFixture);
+    await p.evaluate(() => {
+      const node = document.createElement('button');
+      node.dataset.hcName = node.textContent = 'Fallback row';
+      items.append(node);
+      filterFixture.refresh();
+    });
+    await p.getByRole('searchbox').fill('fallback');
+    assert.equal(await p.locator('output').textContent(), '1 of 1');
+    const fallback = await p.evaluate(() => ({
+      contains: bloodCalls.includes('hc_contains'),
+      batch: bloodCalls.includes('hc_search_batch')
+    }));
+    assert.deepEqual(fallback, {contains: true, batch: false});
+    assert.deepEqual(errors, []);
+    console.log(`Native-emitted UI and static search called ${required.length} Blood operations; Unicode parity, strict CSP, no runtime fetch, batch fallback and fail-closed startup verified`);
   } finally {
     if (browser) await browser.close();
     await new Promise(done => server.close(done));

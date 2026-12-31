@@ -23,6 +23,40 @@ test "search summary and composing Escape" {
     assert browser.hc_search_escape(true, false, false) == 0u32
 }
 
+test "batch containment shares UTF-16 matching and rejects malformed ranges" {
+    // ab | x + D800 DC00 | empty | lone high surrogate
+    let text: Vec<u8> = [97u8, 0u8, 98u8, 0u8, 120u8, 0u8, 0u8, 216u8, 0u8, 220u8, 0u8, 216u8]
+    let ends: [u32; 4] = [4u32, 10u32, 10u32, 12u32]
+    let flags: [u8; 4] = [9u8, 9u8, 9u8, 9u8]
+    assert browser.hc_search_batch(text.view_of(), ends, [98u8, 0u8], mut flags) == 1u32
+    assert flags[0] == 1u8 && flags[1] == 0u8 && flags[2] == 0u8 && flags[3] == 0u8
+    assert browser.hc_search_batch(text.view_of(), ends, [0u8, 216u8], mut flags) == 2u32
+    assert flags[0] == 0u8 && flags[1] == 1u8 && flags[2] == 0u8 && flags[3] == 1u8
+    assert browser.hc_search_batch(text.view_of(), ends, [0u8, 216u8, 0u8, 220u8], mut flags) == 1u32
+    assert flags[0] == 0u8 && flags[1] == 1u8 && flags[2] == 0u8 && flags[3] == 0u8
+    assert browser.hc_search_batch(text.view_of(), ends, [0u8, 220u8], mut flags) == 1u32
+    assert flags[0] == 0u8 && flags[1] == 1u8 && flags[2] == 0u8 && flags[3] == 0u8
+    assert browser.hc_search_batch(text.view_of(), ends, [], mut flags) == 4u32
+    assert flags[0] == 1u8 && flags[1] == 1u8 && flags[2] == 1u8 && flags[3] == 1u8
+    // A malformed range or odd unit count must not write partial output.
+    flags[0] = 9u8
+    flags[1] = 9u8
+    flags[2] = 9u8
+    flags[3] = 9u8
+    let bad_flags: [u8; 4] = [9u8, 9u8, 9u8, 9u8]
+    assert browser.hc_search_batch(text.view_of(), [4u32, 10u32, 10u32, 14u32], [98u8, 0u8], mut flags) == 0u32
+    assert flags == bad_flags
+    assert browser.hc_search_batch(text.view_of(), [3u32, 10u32, 10u32, 12u32], [98u8, 0u8], mut flags) == 0u32
+    assert flags == bad_flags
+    assert browser.hc_search_batch(text.view_of(), [4u32, 12u32, 10u32, 12u32], [98u8, 0u8], mut flags) == 0u32
+    assert flags == bad_flags
+    assert browser.hc_search_batch(text.view_of(), [4u32, 10u32, 10u32], [98u8, 0u8], mut flags) == 0u32
+    assert browser.hc_search_batch(text.view_of(), ends, [98u8], mut flags) == 0u32
+    let odd: Vec<u8> = [97u8]
+    assert browser.hc_search_batch(odd.view_of(), [1u32], [97u8, 0u8], mut flags) == 0u32
+    assert flags == bad_flags
+}
+
 test "theme rejects invalid input and honors media only in auto mode" {
     assert browser.hc_theme_mode(std.bytes.of_str("dark")) == 1u32
     assert browser.hc_theme_mode(std.bytes.of_str("lightx")) == 3u32

@@ -28,24 +28,59 @@ export function mountSearch(slot, list, label = 'Search') {
   slot.append(bar);
 
   const filtered = new Set();
+  const cached = new WeakMap();
+  let lastQuery = null;
   function resetRows() {
     for (const row of filtered) row.removeAttribute('data-hc-filtered');
     filtered.clear();
+    lastQuery = null;
   }
   function refresh() {
-    resetRows();
     // Preserve browser Unicode lowercasing without normalization or case-fold substitution.
     const query = input.value.toLowerCase(), rows = list.querySelectorAll('[data-hc-name]');
     const facts = new Uint8Array(rows.length);
+    const incremental = lastQuery !== null && query.startsWith(lastQuery);
+    const pending = [], names = [];
     for (const [i, row] of rows.entries()) {
-      if (row.hidden) continue;
-      if (hc.contains(row.dataset.hcName.toLowerCase(), query)) facts[i] = 2;
-      else {
+      if (row.hidden) {
+        if (filtered.delete(row)) row.removeAttribute('data-hc-filtered');
+        continue;
+      }
+      const raw = row.dataset.hcName;
+      let record = cached.get(row);
+      const changed = !record || record.name !== raw;
+      if (changed) {
+        record = { name: raw, lower: raw.toLowerCase() };
+        cached.set(row, record);
+      }
+      if (incremental && !changed && filtered.has(row)) {
         facts[i] = 1;
-        filtered.add(row);
-        row.setAttribute('data-hc-filtered', '');
+        continue;
+      }
+      facts[i] = 1;
+      pending.push(i, row);
+      names.push(record.lower);
+    }
+    if (names.length) {
+      const matches = hc.searchMatches(names, query);
+      for (let i = 0; i < names.length; i++) {
+        const row = pending[i * 2 + 1];
+        if (matches[i]) {
+          facts[pending[i * 2]] = 2;
+          if (filtered.delete(row)) row.removeAttribute('data-hc-filtered');
+        } else if (!filtered.has(row)) {
+          filtered.add(row);
+          row.setAttribute('data-hc-filtered', '');
+        }
       }
     }
+    for (const row of [...filtered]) {
+      if (!list.contains(row) || !row.hasAttribute('data-hc-name')) {
+        row.removeAttribute('data-hc-filtered');
+        filtered.delete(row);
+      }
+    }
+    lastQuery = query;
     const [total, matched] = hc.searchTally(facts);
     status.textContent = ['No items', 'No matches', `${matched} of ${total}`][hc.searchSummary(total, matched)];
   }

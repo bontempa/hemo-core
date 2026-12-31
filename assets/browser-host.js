@@ -28,15 +28,76 @@ function bootBrowserPolicy() {
   function writeUnits(view, start, text) {
     for (let i = 0; i < text.length; i++) view.setUint16(start + i * 2, text.charCodeAt(i), true);
   }
-  return {
-    contains(value, query) {
-      const n = value.length * 2, q = query.length * 2;
-      const memory = scratch(n + q);
+  function contains(value, query) {
+    const n = value.length * 2, q = query.length * 2;
+    const memory = scratch(n + q);
+    const view = new DataView(memory.buffer, ptr, memory.byteLength);
+    writeUnits(view, 0, value);
+    writeUnits(view, n, query);
+    return !!ex.hc_contains(ptr, n, ptr + n, q);
+  }
+  const BATCH_ROWS = 256, BATCH_UNITS = 16384;
+  function searchMatches(values, query) {
+    const result = new Uint8Array(values.length);
+    if (typeof ex.hc_search_batch !== 'function' || query.length > BATCH_UNITS) {
+      for (let i = 0; i < values.length; i++) result[i] = contains(values[i], query) ? 1 : 0;
+      return result;
+    }
+    if (values.length === 1) {
+      result[0] = contains(values[0], query) ? 1 : 0;
+      return result;
+    }
+    let index = 0;
+    while (index < values.length) {
+      const start = index;
+      let units = 0, textBytes = 0;
+      while (index < values.length && index - start < BATCH_ROWS) {
+        const size = values[index].length;
+        if (size > BATCH_UNITS) break;
+        if (index > start && units + size > BATCH_UNITS) break;
+        units += size;
+        textBytes += size * 2;
+        index++;
+      }
+      if (index === start) {
+        result[index] = contains(values[index], query) ? 1 : 0;
+        index++;
+        continue;
+      }
+      const count = index - start;
+      const endsOffset = Math.ceil(textBytes / 4) * 4;
+      const matchesOffset = endsOffset + count * 4;
+      const queryOffset = Math.ceil((matchesOffset + count) / 4) * 4;
+      const queryBytes = query.length * 2;
+      const memory = scratch(queryOffset + queryBytes);
       const view = new DataView(memory.buffer, ptr, memory.byteLength);
-      writeUnits(view, 0, value);
-      writeUnits(view, n, query);
-      return !!ex.hc_contains(ptr, n, ptr + n, q);
-    },
+      let offset = 0;
+      for (let i = 0; i < count; i++) {
+        const value = values[start + i];
+        writeUnits(view, offset, value);
+        offset += value.length * 2;
+        view.setUint32(endsOffset + i * 4, offset, true);
+      }
+      writeUnits(view, queryOffset, query);
+      let ok = false;
+      try {
+        const matched = ex.hc_search_batch(ptr, textBytes, ptr + endsOffset, count,
+          ptr + queryOffset, queryBytes, ptr + matchesOffset, count);
+        ok = matched >= 0 && matched <= count;
+      } catch (_) { ok = false; }
+      if (!ok) {
+        for (let i = 0; i < count; i++)
+          result[start + i] = contains(values[start + i], query) ? 1 : 0;
+        continue;
+      }
+      for (let i = 0; i < count; i++)
+        result[start + i] = memory[matchesOffset + i] ? 1 : 0;
+    }
+    return result;
+  }
+  return {
+    contains,
+    searchMatches,
     navLayout(rows, counts, compact) {
       const n = rows.length, offset = Math.ceil(n * 2 / 8) * 8;
       const memory = scratch(offset + 8 * n);

@@ -20,6 +20,49 @@ pub fn hc_contains(text: [u8], query: [u8]) -> u32 {
     0u32
 }
 
+fn contains_range(text: [u8], from: u64, to: u64, query: [u8]) -> bool {
+    let n = to - from
+    let q = query.len()
+    if n % 2u64 != 0u64 || q % 2u64 != 0u64 || q > n { return false }
+    let i = 0u64
+    while i <= n - q {
+        let j = 0u64
+        while j < q && text[from + i + j] == query[j] { j += 1u64 }
+        if j == q { return true }
+        i += 2u64
+    }
+    false
+}
+
+// Concatenated UTF-16 code units in texts, cumulative even byte ends, one byte
+// of output per row. Malformed ranges leave matches untouched and return 0;
+// otherwise the result is the number of rows containing query.
+@export("hc_search_batch")
+pub fn hc_search_batch(texts: [u8], ends: [u32], query: [u8], mut matches: [u8]) -> u32 {
+    if texts.len() % 2u64 != 0u64 || query.len() % 2u64 != 0u64 || ends.len() != matches.len() { return 0u32 }
+    let prev = 0u64
+    let i = 0u64
+    while i < ends.len() {
+        let end = ends[i].to_u64()
+        if end < prev || end > texts.len() || end % 2u64 != 0u64 { return 0u32 }
+        prev = end
+        i += 1u64
+    }
+    let matched = 0u32
+    let start = 0u64
+    i = 0u64
+    while i < ends.len() {
+        let end = ends[i].to_u64()
+        if contains_range(texts, start, end, query) {
+            matches[i] = 1u8
+            matched += 1u32
+        } else { matches[i] = 0u8 }
+        start = end
+        i += 1u64
+    }
+    matched
+}
+
 @export("hc_search_summary")
 pub fn hc_search_summary(total: u32, matched: u32) -> u32 {
     if total == 0u32 { return 0u32 }
